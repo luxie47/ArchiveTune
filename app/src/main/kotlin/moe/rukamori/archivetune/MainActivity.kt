@@ -115,6 +115,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -279,6 +280,7 @@ import moe.rukamori.archivetune.playback.queues.LocalAlbumRadio
 import moe.rukamori.archivetune.playback.queues.Queue
 import moe.rukamori.archivetune.playback.queues.YouTubeAlbumRadio
 import moe.rukamori.archivetune.playback.queues.YouTubeQueue
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.ui.back.BackOwnershipPolicy
 import moe.rukamori.archivetune.ui.component.BottomSheetMenu
 import moe.rukamori.archivetune.ui.component.BottomSheetPage
@@ -290,6 +292,8 @@ import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.component.LocalBottomSheetPageState
 import moe.rukamori.archivetune.ui.component.LocalMenuState
 import moe.rukamori.archivetune.ui.component.NetworkStatusBanner
+import moe.rukamori.archivetune.ui.component.ProfileAvatarRevision
+import moe.rukamori.archivetune.ui.component.ProfileSwitcherSheet
 import moe.rukamori.archivetune.ui.component.StarDialog
 import moe.rukamori.archivetune.ui.component.TopAppBarOverflowMenu
 import moe.rukamori.archivetune.ui.component.TopSearch
@@ -300,6 +304,7 @@ import moe.rukamori.archivetune.ui.component.shimmer.ShimmerTheme
 import moe.rukamori.archivetune.ui.menu.YouTubeSongMenu
 import moe.rukamori.archivetune.ui.player.BottomSheetPlayer
 import moe.rukamori.archivetune.ui.player.EditorialMorphShape
+import moe.rukamori.archivetune.ui.player.SleepTimerBottomSheet
 import moe.rukamori.archivetune.ui.screens.library.LibraryHeaderContentPadding
 import moe.rukamori.archivetune.ui.screens.LOGIN_ROUTE
 import moe.rukamori.archivetune.ui.screens.LOGIN_URL_ARGUMENT
@@ -1044,6 +1049,12 @@ class MainActivity : ComponentActivity() {
                         remember(isTvDevice) {
                             if (isTvDevice) Screens.TvMainScreens else Screens.MainScreens
                         }
+                    val profileSnapshot by remember(applicationContext) {
+                        AppProfiles.observe(applicationContext)
+                    }.collectAsStateWithLifecycle()
+                    var showProfileSwitcherSheet by remember { mutableStateOf(false) }
+                    var showProfileSleepTimerSheet by remember { mutableStateOf(false) }
+                    var profileSleepTimerValue by rememberSaveable { mutableFloatStateOf(30f) }
                     val (savedMiniPlayerAnchor, setSavedMiniPlayerAnchor) =
                         rememberPreference(
                             MiniPlayerLastAnchorKey,
@@ -2403,6 +2414,37 @@ class MainActivity : ComponentActivity() {
                                                         searchSource = SearchSource.ONLINE
                                                         openSearch()
                                                     },
+                                                    activeProfile = profileSnapshot.activeProfile,
+                                                    onProfileClick = {
+                                                        showProfileSwitcherSheet = true
+                                                    },
+                                                    onProfileLongClick = {
+                                                        showProfileSwitcherSheet = true
+                                                    },
+                                                    onProfileDoubleClick = {
+                                                        if (profileSnapshot.profiles.size <= 1) {
+                                                            Toast
+                                                                .makeText(
+                                                                    this@MainActivity,
+                                                                    R.string.no_other_profiles,
+                                                                    Toast.LENGTH_SHORT,
+                                                                ).show()
+                                                        } else {
+                                                            val next =
+                                                                AppProfiles.nextProfile(
+                                                                    profileSnapshot.profiles,
+                                                                    profileSnapshot.activeProfileId,
+                                                                )
+                                                            customHaptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                                            Toast
+                                                                .makeText(
+                                                                    this@MainActivity,
+                                                                    getString(R.string.profile_switched_to, next.name),
+                                                                    Toast.LENGTH_SHORT,
+                                                                ).show()
+                                                            AppProfiles.switchProfileAndRestart(this@MainActivity, next.id)
+                                                        }
+                                                    },
                                                 )
                                             }
 
@@ -2698,6 +2740,69 @@ class MainActivity : ComponentActivity() {
                             state = LocalBottomSheetPageState.current,
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
+
+                        if (showProfileSwitcherSheet) {
+                            ProfileSwitcherSheet(
+                                profiles = profileSnapshot.profiles,
+                                activeProfileId = profileSnapshot.activeProfileId,
+                                sleepTimerActive = playerConnection?.service?.sleepTimer?.isActive == true,
+                                onDismiss = { showProfileSwitcherSheet = false },
+                                onSelectProfile = { profile ->
+                                    Toast
+                                        .makeText(
+                                            this@MainActivity,
+                                            getString(R.string.profile_switched_to, profile.name),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    AppProfiles.switchProfileAndRestart(this@MainActivity, profile.id)
+                                },
+                                onCreateProfile = { name, avatarUri, switchImmediately ->
+                                    coroutineScope.launch {
+                                        val created =
+                                            withContext(Dispatchers.IO) {
+                                                AppProfiles.createProfile(this@MainActivity, name, avatarUri)
+                                            }
+                                        ProfileAvatarRevision.intValue += 1
+                                        if (switchImmediately) {
+                                            Toast
+                                                .makeText(
+                                                    this@MainActivity,
+                                                    getString(R.string.profile_switched_to, created.name),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            AppProfiles.switchProfileAndRestart(this@MainActivity, created.id)
+                                        } else {
+                                            Toast
+                                                .makeText(
+                                                    this@MainActivity,
+                                                    getString(R.string.profile_created, created.name),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                        }
+                                    }
+                                },
+                                onOpenSleepTimer = {
+                                    showProfileSleepTimerSheet = true
+                                },
+                                onStopSleepTimer = {
+                                    playerConnection?.service?.sleepTimer?.clear()
+                                },
+                                onManageProfiles = {
+                                    navController.navigate("settings/profiles")
+                                },
+                            )
+                        }
+
+                        if (showProfileSleepTimerSheet) {
+                            SleepTimerBottomSheet(
+                                value = profileSleepTimerValue,
+                                onValueChange = { profileSleepTimerValue = it },
+                                onDismiss = { showProfileSleepTimerSheet = false },
+                                onStart = { minutes, finishCurrentSong, fadeOut ->
+                                    playerConnection?.service?.sleepTimer?.start(minutes, finishCurrentSong, fadeOut)
+                                },
+                            )
+                        }
 
                         sharedSong?.let { song ->
                             playerConnection?.let {

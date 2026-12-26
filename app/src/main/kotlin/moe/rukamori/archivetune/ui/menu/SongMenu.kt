@@ -67,7 +67,6 @@ import moe.rukamori.archivetune.constants.ArtistSeparatorsKey
 import moe.rukamori.archivetune.constants.ExternalDownloaderEnabledKey
 import moe.rukamori.archivetune.constants.ExternalDownloaderPackageKey
 import moe.rukamori.archivetune.constants.ListThumbnailSize
-import moe.rukamori.archivetune.constants.SpeedDialSongIdsKey
 import moe.rukamori.archivetune.db.entities.ArtistEntity
 import moe.rukamori.archivetune.db.entities.Event
 import moe.rukamori.archivetune.db.entities.PlaylistSong
@@ -76,7 +75,9 @@ import moe.rukamori.archivetune.extensions.toMediaItem
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.models.toMediaMetadata
 import moe.rukamori.archivetune.playback.ExoDownloadService
+import moe.rukamori.archivetune.playback.queues.ListQueue
 import moe.rukamori.archivetune.playback.queues.YouTubeQueue
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.ui.component.ListDialog
 import moe.rukamori.archivetune.ui.component.LocalBottomSheetPageState
 import moe.rukamori.archivetune.ui.component.MenuAction
@@ -145,7 +146,11 @@ fun SongMenu(
     val (artistSeparators) = rememberPreference(ArtistSeparatorsKey, defaultValue = ",;/&")
     val (externalDownloaderEnabled) = rememberPreference(ExternalDownloaderEnabledKey, defaultValue = false)
     val (externalDownloaderPackage) = rememberPreference(ExternalDownloaderPackageKey, defaultValue = "")
-    val (speedDialSongIds, onSpeedDialSongIdsChange) = rememberPreference(SpeedDialSongIdsKey, "")
+    val speedDialKey =
+        remember(context) {
+            AppProfiles.speedDialKeyFor(AppProfiles.getActiveProfileId(context))
+        }
+    val (speedDialSongIds, onSpeedDialSongIdsChange) = rememberPreference(speedDialKey, "")
     val speedDialPins = remember(speedDialSongIds) { parseSpeedDialPins(speedDialSongIds) }
     val songPin = remember(song.id) { SpeedDialPin(type = SpeedDialPinType.SONG, id = song.id) }
     val isInSpeedDial =
@@ -371,6 +376,10 @@ fun SongMenu(
     }
 
     val bottomSheetPageState = LocalBottomSheetPageState.current
+    val stopAfterCurrent by playerConnection.stopAfterCurrent.collectAsState()
+    val currentMediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val isCurrentSongPlaying = currentMediaMetadata?.id == song.id
+    val isStopAfterThisSong = isCurrentSongPlaying && stopAfterCurrent
     val isLocalSong = song.song.isLocal
     val songThumbnails = remember(song.thumbnailUrl) { listOfNotNull(song.thumbnailUrl) }
     val heroSubtitle = remember(song.artists) { song.artists.joinToString { it.name } }
@@ -522,6 +531,36 @@ fun SongMenu(
             MenuQuickActions(actions = quickActions)
         },
     ) {
+        MenuSection(title = null) {
+            action(
+                title = stringResource(R.string.play_recommended_after),
+                icon = R.drawable.radio,
+                onClick = {
+                    onDismiss()
+                    playerConnection.playWithRecommendations(listOf(song.toMediaItem()))
+                    Toast.makeText(context, R.string.recommended_autoplay_enabled, Toast.LENGTH_SHORT).show()
+                },
+            )
+            action(
+                title = stringResource(R.string.stop_after_this_song),
+                icon = R.drawable.pause,
+                tone = if (isStopAfterThisSong) MenuRowTone.Active else MenuRowTone.Neutral,
+                onClick = {
+                    onDismiss()
+                    if (isCurrentSongPlaying) {
+                        val enable = !stopAfterCurrent
+                        playerConnection.setStopAfterCurrent(enable)
+                        if (enable) {
+                            Toast.makeText(context, R.string.stop_after_current_set, Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        playerConnection.playQueue(ListQueue(items = listOf(song.toMediaItem())))
+                        playerConnection.setStopAfterCurrent(true)
+                        Toast.makeText(context, R.string.stop_after_current_set, Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+        }
         if (!isLocalSong) {
             MenuSection(title = stringResource(R.string.menu_section_library)) {
                 val inLibrary = song.song.inLibrary != null

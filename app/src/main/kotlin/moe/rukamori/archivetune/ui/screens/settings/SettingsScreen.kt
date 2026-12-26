@@ -75,6 +75,7 @@ import moe.rukamori.archivetune.constants.AccountEmailKey
 import moe.rukamori.archivetune.constants.AccountNameKey
 import moe.rukamori.archivetune.constants.InnerTubeCookieKey
 import moe.rukamori.archivetune.innertube.utils.hasYouTubeLoginCookie
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.utils.appBarScrollBehavior
 import moe.rukamori.archivetune.ui.utils.backToMain
@@ -141,6 +142,9 @@ fun SettingsScreen(
     val accountName by viewModel.accountName.collectAsStateWithLifecycle()
     val accountImageUrl by viewModel.accountImageUrl.collectAsStateWithLifecycle()
     val accountBannerUrl by viewModel.accountBannerUrl.collectAsStateWithLifecycle()
+    val profileSnapshot by remember(context) {
+        AppProfiles.observe(context.applicationContext)
+    }.collectAsStateWithLifecycle()
     val loginState by remember(context) {
         context.dataStore.data
             .map<Preferences, Boolean?> { hasYouTubeLoginCookie(it[InnerTubeCookieKey]) }
@@ -343,6 +347,28 @@ fun SettingsScreen(
                                 .settingsReveal(revealState, "permission", order),
                     )
                 }
+            }
+
+            val profilesOrder = revealOrder++
+            item(key = "profiles_entry", contentType = "settings_item") {
+                SettingsHubListItem(
+                    item =
+                        SettingsItem(
+                            key = "profiles",
+                            icon = painterResource(R.drawable.multi_user),
+                            title = stringResource(R.string.profiles),
+                            subtitle = profileSnapshot.activeProfile.name,
+                            badge = profileSnapshot.profiles.size.toString(),
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            onClick = { navController.navigate("settings/profiles") },
+                        ),
+                    index = 0,
+                    count = 1,
+                    modifier =
+                        hubItemModifier()
+                            .padding(bottom = SettingsDimensions.SectionSpacing)
+                            .settingsReveal(revealState, "profiles_entry", profilesOrder),
+                )
             }
 
             val highlightsHeaderOrder = revealOrder++

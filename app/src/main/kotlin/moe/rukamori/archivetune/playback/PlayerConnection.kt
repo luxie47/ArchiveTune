@@ -105,6 +105,7 @@ class PlayerConnection(
     private var dismissedPlaybackError: PlaybackException? = null
     val waitingForNetworkConnection = service.waitingForNetworkConnection
     val queueRestoreCompleted = service.queueRestoreCompleted
+    val stopAfterCurrent = service.stopAfterCurrent
 
     internal val canvasNetworkAllowed = service.canvasPlaybackUseCase.policy
         .map { it.networkAllowed }
@@ -249,6 +250,21 @@ class PlayerConnection(
         service.startRadioSeamlessly()
     }
 
+    fun playWithRecommendations(
+        items: List<MediaItem>,
+        startIndex: Int = 0,
+    ) {
+        service.playWithRecommendations(items, startIndex)
+    }
+
+    fun enableRecommendationsAfterCurrent() {
+        service.enableRecommendationsAfterCurrent()
+    }
+
+    fun setStopAfterCurrent(enabled: Boolean) {
+        service.setStopAfterCurrent(enabled)
+    }
+
     fun playNext(item: MediaItem) = playNext(listOf(item))
 
     fun playNext(items: List<MediaItem>) {
@@ -325,6 +341,7 @@ class PlayerConnection(
             service.requestTogetherControl(moe.rukamori.archivetune.together.ControlAction.SkipNext)
             return
         }
+        service.markManualSkipNext()
         player.seekToNext()
         player.prepare()
         player.playWhenReady = true

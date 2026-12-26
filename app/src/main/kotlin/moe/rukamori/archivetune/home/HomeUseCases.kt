@@ -215,8 +215,11 @@ class LoadPersonalizedQuickPicksUseCase
         suspend operator fun invoke(
             excludedSongIds: Set<String>,
             limit: Int = DEFAULT_RESULT_LIMIT,
+            skippedSongCounts: Map<String, Int> = emptyMap(),
         ): Result<List<SongItem>> =
             runCatching {
+                if (limit <= 0) return@runCatching emptyList()
+
                 val seeds = repository.loadQuickPickSeeds(SEED_LIMIT)
                 if (seeds.isEmpty()) return@runCatching emptyList()
 
@@ -229,21 +232,30 @@ class LoadPersonalizedQuickPicksUseCase
                 relatedResults.firstNotNullOfOrNull { result ->
                     result.exceptionOrNull() as? CancellationException
                 }?.let { cancellation -> throw cancellation }
-                val successfulResults = relatedResults.mapNotNull { result -> result.getOrNull() }
-                if (successfulResults.isEmpty()) {
+                if (relatedResults.none { result -> result.isSuccess }) {
                     relatedResults.firstNotNullOfOrNull { result -> result.exceptionOrNull() }?.let { throwable -> throw throwable }
                     return@runCatching emptyList()
                 }
 
                 val seedSongIds = seeds.mapTo(mutableSetOf(), QuickPickSeed::id)
                 val seedArtistIds = seeds.flatMapTo(mutableSetOf(), QuickPickSeed::artistIds)
+                val seedArtistNames =
+                    seeds.flatMapTo(mutableSetOf()) { seed ->
+                        seed.artistNames.map { name -> name.lowercase(Locale.ROOT) }
+                    }
                 val librarySongIds = repository.loadLibrarySongIds()
                 val candidates = LinkedHashMap<String, QuickPickCandidate>()
-                successfulResults.forEachIndexed { seedIndex, songs ->
+                relatedResults.forEachIndexed { seedIndex, result ->
+                    val songs = result.getOrNull() ?: return@forEachIndexed
                     songs.distinctBy(SongItem::id).take(RELATED_SONG_LIMIT).forEachIndexed { songIndex, song ->
-                        if (song.id !in seedSongIds && song.id !in librarySongIds) {
+                        if (song.id !in seedSongIds) {
                             val artistAffinity =
-                                if (song.artists.any { artist -> artist.id != null && artist.id in seedArtistIds }) {
+                                if (
+                                    song.artists.any { artist ->
+                                        (artist.id != null && artist.id in seedArtistIds) ||
+                                            artist.name.lowercase(Locale.ROOT) in seedArtistNames
+                                    }
+                                ) {
                                     ARTIST_AFFINITY_SCORE
                                 } else {
                                     0
@@ -252,9 +264,12 @@ class LoadPersonalizedQuickPicksUseCase
                             val positionWeight = RELATED_SONG_LIMIT - songIndex
                             val candidate =
                                 candidates.getOrPut(song.id) {
+                                    val skipCount = skippedSongCounts[song.id]?.coerceAtLeast(0) ?: 0
                                     QuickPickCandidate(
                                         song = song,
                                         firstSeenIndex = candidates.size,
+                                        isInLibrary = song.id in librarySongIds,
+                                        skipPenalty = minOf(skipCount, MAX_SKIP_PENALTY_COUNT) * SKIP_PENALTY_WEIGHT,
                                     )
                                 }
                             candidate.sourceCount += 1
@@ -263,25 +278,52 @@ class LoadPersonalizedQuickPicksUseCase
                     }
                 }
 
-                val rankedSongs =
+                val rankedCandidates =
                     candidates.values
                         .sortedWith(
-                            compareByDescending<QuickPickCandidate> { candidate -> candidate.sourceCount }
-                                .thenByDescending { candidate -> candidate.score }
+                            compareByDescending<QuickPickCandidate> { candidate -> candidate.effectiveScore }
+                                .thenByDescending { candidate -> candidate.sourceCount }
                                 .thenBy { candidate -> candidate.firstSeenIndex },
-                        ).map { candidate -> candidate.song }
-                val unseenSongs = rankedSongs.filterNot { song -> song.id in excludedSongIds }
-                val previousSongs = rankedSongs.filter { song -> song.id in excludedSongIds }
-                val rotationPool = unseenSongs.take(limit * ROTATION_POOL_MULTIPLIER).shuffled()
-                (rotationPool + previousSongs.shuffled()).take(limit)
+                        )
+
+                val discoverySongs =
+                    rankedCandidates
+                        .filterNot { candidate -> candidate.isInLibrary }
+                        .map { candidate -> candidate.song }
+                        .rotated(excludedSongIds, limit)
+                if (discoverySongs.size >= limit) {
+                    return@runCatching discoverySongs.take(limit)
+                }
+
+                val librarySongs =
+                    rankedCandidates
+                        .filter { candidate -> candidate.isInLibrary }
+                        .map { candidate -> candidate.song }
+                        .rotated(excludedSongIds, limit)
+                (discoverySongs + librarySongs).take(limit)
             }
+
+        private fun List<SongItem>.rotated(
+            excludedSongIds: Set<String>,
+            limit: Int,
+        ): List<SongItem> {
+            val unseenSongs = filterNot { song -> song.id in excludedSongIds }
+            val previousSongs = filter { song -> song.id in excludedSongIds }
+            val rotationPool = unseenSongs.take(limit * ROTATION_POOL_MULTIPLIER).shuffled()
+            return rotationPool + previousSongs.shuffled()
+        }
 
         private data class QuickPickCandidate(
             val song: SongItem,
             val firstSeenIndex: Int,
+            val isInLibrary: Boolean,
+            val skipPenalty: Int,
             var sourceCount: Int = 0,
             var score: Int = 0,
-        )
+        ) {
+            val effectiveScore: Int
+                get() = score - skipPenalty
+        }
 
         private companion object {
             const val SEED_LIMIT = 6
@@ -290,5 +332,7 @@ class LoadPersonalizedQuickPicksUseCase
             const val ROTATION_POOL_MULTIPLIER = 3
             const val SEED_WEIGHT = 100
             const val ARTIST_AFFINITY_SCORE = 80
+            const val SKIP_PENALTY_WEIGHT = 45
+            const val MAX_SKIP_PENALTY_COUNT = 5
         }
     }

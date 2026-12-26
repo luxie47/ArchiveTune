@@ -69,8 +69,8 @@ import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.innertube.models.filterExplicit
 import moe.rukamori.archivetune.innertube.models.filterVideo
 import moe.rukamori.archivetune.models.PersistQueue
-import moe.rukamori.archivetune.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
 import moe.rukamori.archivetune.playback.queues.Queue
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.spotify.SpotifyLibraryRepository
 import moe.rukamori.archivetune.spotify.SpotifyMapper
 import moe.rukamori.archivetune.spotify.SpotifyPlaylistQueue
@@ -236,7 +236,8 @@ class MediaLibrarySessionCallback
             }
 
         private fun readPersistentQueue(): PersistQueue? {
-            val file = context.filesDir.resolve(PERSISTENT_QUEUE_FILE)
+            val queueFileName = AppProfiles.queueFileNameFor(AppProfiles.getActiveProfileId(context))
+            val file = context.filesDir.resolve(queueFileName)
             if (!file.exists() || !file.isFile) return null
             return try {
                 file.inputStream().use { fis ->

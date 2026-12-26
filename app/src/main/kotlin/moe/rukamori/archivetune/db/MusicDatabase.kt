@@ -57,6 +57,7 @@ import moe.rukamori.archivetune.db.entities.SortedSongAlbumMap
 import moe.rukamori.archivetune.db.entities.SortedSongArtistMap
 import moe.rukamori.archivetune.db.entities.TagEntity
 import moe.rukamori.archivetune.extensions.toSQLiteQuery
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.recap.RecapDao
 import java.time.Instant
 import java.time.LocalDateTime
@@ -184,7 +185,14 @@ abstract class InternalDatabase : RoomDatabase() {
     companion object {
         const val DB_NAME = "song.db"
 
-        fun newInstance(context: Context): MusicDatabase {
+        fun newInstance(
+            context: Context,
+            dbName: String = AppProfiles.databaseNameFor(AppProfiles.getActiveProfileId(context)),
+        ): MusicDatabase {
+            val activeProfileId = AppProfiles.getActiveProfileId(context)
+            if (dbName == AppProfiles.databaseNameFor(activeProfileId)) {
+                AppProfiles.markProcessProfileId(activeProfileId)
+            }
             val universalMigrations =
                 (2 until CURRENT_VERSION)
                     .map { from -> UniversalMigration(context, from, CURRENT_VERSION) }
@@ -192,7 +200,7 @@ abstract class InternalDatabase : RoomDatabase() {
 
             fun build(): InternalDatabase =
                 Room
-                    .databaseBuilder(context, InternalDatabase::class.java, DB_NAME)
+                    .databaseBuilder(context, InternalDatabase::class.java, dbName)
                     .addMigrations(
                         MIGRATION_1_2,
                         *universalMigrations,
@@ -225,7 +233,7 @@ abstract class InternalDatabase : RoomDatabase() {
                 runCatching { db.close() }
 
                 val repaired =
-                    runCatching { SchemaTools.repairDatabaseFile(context = context, name = DB_NAME) }
+                    runCatching { SchemaTools.repairDatabaseFile(context = context, name = dbName) }
                         .onFailure { Log.e(TAG, "Schema repair failed, recreating database", it) }
                         .isSuccess
 
@@ -233,7 +241,7 @@ abstract class InternalDatabase : RoomDatabase() {
                 runCatching { db.openHelper.writableDatabase }.getOrElse { openError ->
                     Log.e(TAG, "Database still failed to open after schema repair=$repaired, recreating database", openError)
                     runCatching { db.close() }
-                    runCatching { context.deleteDatabase(DB_NAME) }
+                    runCatching { context.deleteDatabase(dbName) }
                     db = build()
                     db.openHelper.writableDatabase
                 }

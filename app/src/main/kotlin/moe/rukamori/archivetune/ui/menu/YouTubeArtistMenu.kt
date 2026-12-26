@@ -22,10 +22,10 @@ import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.LocalDatabase
 import moe.rukamori.archivetune.LocalPlayerConnection
 import moe.rukamori.archivetune.R
-import moe.rukamori.archivetune.constants.SpeedDialSongIdsKey
 import moe.rukamori.archivetune.db.entities.ArtistEntity
 import moe.rukamori.archivetune.innertube.models.ArtistItem
 import moe.rukamori.archivetune.playback.queues.YouTubeQueue
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.ui.component.MenuAction
 import moe.rukamori.archivetune.ui.component.MenuArtworkStyle
 import moe.rukamori.archivetune.ui.component.MenuHero
@@ -52,7 +52,11 @@ fun YouTubeArtistMenu(
     val playerConnection = LocalPlayerConnection.current ?: return
     val libraryArtist by database.artist(artist.id).collectAsState(initial = null)
     val coroutineScope = rememberCoroutineScope()
-    val (speedDialSongIds, onSpeedDialSongIdsChange) = rememberPreference(SpeedDialSongIdsKey, "")
+    val speedDialKey =
+        remember(context) {
+            AppProfiles.speedDialKeyFor(AppProfiles.getActiveProfileId(context))
+        }
+    val (speedDialSongIds, onSpeedDialSongIdsChange) = rememberPreference(speedDialKey, "")
     val speedDialPins = remember(speedDialSongIds) { parseSpeedDialPins(speedDialSongIds) }
     val artistPin = remember(artist.id) { SpeedDialPin(type = SpeedDialPinType.ARTIST, id = artist.id) }
     val isInSpeedDial =

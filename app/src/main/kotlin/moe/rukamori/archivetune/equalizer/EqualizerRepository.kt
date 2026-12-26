@@ -26,7 +26,6 @@ import moe.rukamori.archivetune.constants.EqualizerCustomProfilesJsonKey
 import moe.rukamori.archivetune.constants.EqualizerEnabledKey
 import moe.rukamori.archivetune.constants.EqualizerOutputGainEnabledKey
 import moe.rukamori.archivetune.constants.EqualizerOutputGainMbKey
-import moe.rukamori.archivetune.constants.EqualizerSelectedProfileIdKey
 import moe.rukamori.archivetune.constants.EqualizerVirtualizerEnabledKey
 import moe.rukamori.archivetune.constants.EqualizerVirtualizerStrengthKey
 import moe.rukamori.archivetune.playback.EqCapabilities
@@ -35,6 +34,7 @@ import moe.rukamori.archivetune.playback.EqProfilesPayload
 import moe.rukamori.archivetune.playback.EqSettings
 import moe.rukamori.archivetune.playback.EqualizerJson
 import moe.rukamori.archivetune.playback.EqualizerPlaybackController
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.utils.dataStore
 import java.util.UUID
 import javax.inject.Inject
@@ -59,9 +59,10 @@ class EqualizerRepository
             combine(
                 context.dataStore.data.map { preferences ->
                     val profiles = decodeProfiles(preferences[EqualizerCustomProfilesJsonKey])
+                    val selectedKey = selectedProfileKey()
                     EqualizerRepositorySnapshot(
                         controlMode = EqualizerControlMode.fromStorage(preferences[EqualizerControlModeKey]),
-                        selectedProfileId = preferences[EqualizerSelectedProfileIdKey] ?: FLAT_PROFILE_ID,
+                        selectedProfileId = preferences[selectedKey] ?: FLAT_PROFILE_ID,
                         settings =
                             EqSettings(
                                 enabled = preferences[EqualizerEnabledKey] ?: false,
@@ -90,7 +91,7 @@ class EqualizerRepository
         suspend fun updateBandLevels(levelsMb: List<Int>) =
             edit {
                 it[EqualizerBandLevelsMbKey] = EqualizerJson.json.encodeToString(levelsMb)
-                it[EqualizerSelectedProfileIdKey] = MANUAL_PROFILE_ID
+                it[selectedProfileKey()] = MANUAL_PROFILE_ID
             }
 
         suspend fun setOutputGainEnabled(enabled: Boolean) = editManual { it[EqualizerOutputGainEnabledKey] = enabled }
@@ -110,7 +111,7 @@ class EqualizerRepository
         suspend fun applyProfile(profile: EqProfile) {
             context.dataStore.edit { preferences ->
                 writeProfileSettings(preferences, profile)
-                preferences[EqualizerSelectedProfileIdKey] = "$PROFILE_PREFIX${profile.id}"
+                preferences[selectedProfileKey()] = "$PROFILE_PREFIX${profile.id}"
             }
         }
 
@@ -136,7 +137,7 @@ class EqualizerRepository
             context.dataStore.edit { preferences ->
                 val profiles = decodeProfiles(preferences[EqualizerCustomProfilesJsonKey])
                 preferences[EqualizerCustomProfilesJsonKey] = encodeProfiles(profiles + profile)
-                preferences[EqualizerSelectedProfileIdKey] = "$PROFILE_PREFIX${profile.id}"
+                preferences[selectedProfileKey()] = "$PROFILE_PREFIX${profile.id}"
             }
             return profile
         }
@@ -144,9 +145,10 @@ class EqualizerRepository
         suspend fun deleteProfile(profileId: String) {
             context.dataStore.edit { preferences ->
                 val profiles = decodeProfiles(preferences[EqualizerCustomProfilesJsonKey])
+                val selectedKey = selectedProfileKey()
                 preferences[EqualizerCustomProfilesJsonKey] = encodeProfiles(profiles.filterNot { it.id == profileId })
-                if (preferences[EqualizerSelectedProfileIdKey] == "$PROFILE_PREFIX$profileId") {
-                    preferences[EqualizerSelectedProfileIdKey] = MANUAL_PROFILE_ID
+                if (preferences[selectedKey] == "$PROFILE_PREFIX$profileId") {
+                    preferences[selectedKey] = MANUAL_PROFILE_ID
                 }
             }
         }
@@ -171,7 +173,7 @@ class EqualizerRepository
                         }
                     preferences[EqualizerCustomProfilesJsonKey] = encodeProfiles(existing + normalized)
                     writeProfileSettings(preferences, normalized.first())
-                    preferences[EqualizerSelectedProfileIdKey] = "$PROFILE_PREFIX${normalized.first().id}"
+                    preferences[selectedProfileKey()] = "$PROFILE_PREFIX${normalized.first().id}"
                 }
                 imported.size
             }
@@ -196,9 +198,12 @@ class EqualizerRepository
         private suspend fun editManual(block: suspend (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
             edit { preferences ->
                 block(preferences)
-                preferences[EqualizerSelectedProfileIdKey] = MANUAL_PROFILE_ID
+                preferences[selectedProfileKey()] = MANUAL_PROFILE_ID
             }
         }
+
+        private fun selectedProfileKey() =
+            AppProfiles.equalizerSelectedKeyFor(AppProfiles.getActiveProfileId(context))
 
         private fun writeProfileSettings(
             preferences: androidx.datastore.preferences.core.MutablePreferences,

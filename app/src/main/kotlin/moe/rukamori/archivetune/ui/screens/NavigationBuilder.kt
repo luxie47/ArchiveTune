@@ -82,6 +82,7 @@ import moe.rukamori.archivetune.ui.screens.settings.MusicTogetherScreen
 import moe.rukamori.archivetune.ui.screens.settings.PalettePickerScreen
 import moe.rukamori.archivetune.ui.screens.settings.PlayerSettings
 import moe.rukamori.archivetune.ui.screens.settings.PrivacySettings
+import moe.rukamori.archivetune.ui.screens.settings.ProfilesSettings
 import moe.rukamori.archivetune.ui.screens.settings.SettingsScreen
 import moe.rukamori.archivetune.ui.screens.settings.StorageSettings
 import moe.rukamori.archivetune.ui.screens.settings.ThemeCreatorScreen
@@ -421,6 +422,9 @@ fun NavGraphBuilder.navigationBuilder(
             latestVersionName = latestVersionName() ?: BuildConfig.VERSION_NAME,
             viewModel = homeViewModel,
         )
+    }
+    composable("settings/profiles") {
+        ProfilesSettings(navController)
     }
     composable("settings/hidden_playlists") {
         HiddenPlaylistsScreen(navController)

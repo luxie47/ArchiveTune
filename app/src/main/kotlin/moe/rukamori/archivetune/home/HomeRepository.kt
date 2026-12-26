@@ -29,15 +29,18 @@ import moe.rukamori.archivetune.innertube.models.Album
 import moe.rukamori.archivetune.innertube.models.Artist
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.innertube.models.WatchEndpoint
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.utils.dataStore
 import timber.log.Timber
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.Locale
 import javax.inject.Inject
 
 class HomeRepository
     @Inject
     constructor(
-        @ApplicationContext context: Context,
+        @ApplicationContext private val context: Context,
         private val database: MusicDatabase,
     ) {
         val showCategoryChips: Flow<Boolean> =
@@ -61,30 +64,86 @@ class HomeRepository
                 .map { preferences -> preferences[DisableBlurKey] != true }
                 .distinctUntilChanged()
 
+        suspend fun loadSkippedSongCounts(): Map<String, Int> {
+            val key = AppProfiles.skippedSongsKeyFor(AppProfiles.getActiveProfileId(context))
+            val raw = context.dataStore.data.first()[key]
+            return AppProfiles.decodeSkipCounts(raw)
+        }
+
         suspend fun loadQuickPickSeeds(limit: Int): List<QuickPickSeed> {
-            val mostPlayed =
+            if (limit <= 0) return emptyList()
+
+            val now = LocalDateTime.now().toInstant(ZoneOffset.UTC).toEpochMilli()
+            val recent7d =
                 database
-                    .mostPlayedSongs(fromTimeStamp = 0L, limit = limit * 3)
-                    .first()
-                    .filter { song -> song.isYouTubeRecommendationSeed() }
-            val localCandidates =
-                mostPlayed.ifEmpty {
+                    .mostPlayedSongs(
+                        fromTimeStamp = (now - SEVEN_DAYS_MS).coerceAtLeast(0L),
+                        limit = limit * 2,
+                        toTimeStamp = now,
+                    ).first()
+                    .filter { song -> song.isValidRecommendationSeed() }
+            val mid30d =
+                database
+                    .mostPlayedSongs(
+                        fromTimeStamp = (now - THIRTY_DAYS_MS).coerceAtLeast(0L),
+                        limit = limit * 3,
+                        toTimeStamp = now,
+                    ).first()
+                    .filter { song -> song.isValidRecommendationSeed() }
+            val allTime =
+                database
+                    .mostPlayedSongs(
+                        fromTimeStamp = 0L,
+                        limit = limit * 3,
+                        toTimeStamp = now,
+                    ).first()
+                    .filter { song -> song.isValidRecommendationSeed() }
+
+            val recentTarget = ((limit + 1) / 2).coerceAtLeast(1)
+            val midTarget = (limit / 3).coerceAtLeast(1)
+            val allTimeTarget = (limit - recentTarget - midTarget).coerceAtLeast(1)
+            val blended = ArrayList<Song>(limit)
+            val seenIds = HashSet<String>()
+
+            fun appendUpTo(
+                source: List<Song>,
+                maxToAdd: Int,
+            ) {
+                var added = 0
+                for (song in source) {
+                    if (blended.size >= limit || added >= maxToAdd) break
+                    if (seenIds.add(song.id)) {
+                        blended.add(song)
+                        added += 1
+                    }
+                }
+            }
+
+            appendUpTo(recent7d, recentTarget)
+            appendUpTo(mid30d, midTarget)
+            appendUpTo(allTime, allTimeTarget)
+            appendUpTo(recent7d, limit)
+            appendUpTo(mid30d, limit)
+            appendUpTo(allTime, limit)
+
+            if (blended.size < limit) {
+                val recentFallback =
                     database
                         .recentSongs(limit = limit * 6)
                         .first()
-                        .filter { song -> song.isYouTubeRecommendationSeed() }
-                }
-            val localSeeds =
-                localCandidates
-                    .map { song -> song.toQuickPickSeed() }
-                    .distinctBy(QuickPickSeed::primaryArtistKey)
-                    .take(limit)
-            if (localSeeds.size >= limit) return localSeeds
+                        .filter { song -> song.isValidRecommendationSeed() }
+                appendUpTo(recentFallback, limit)
+            }
 
-            val remoteSeeds = loadRemoteQuickPickSeeds(limit * REMOTE_HISTORY_LOOKUP_MULTIPLIER)
-            return (localSeeds + remoteSeeds)
+            val localSeeds =
+                blended
+                    .map { song -> song.toQuickPickSeed() }
+                    .distinctBy(QuickPickSeed::id)
+                    .take(limit)
+            if (localSeeds.isNotEmpty()) return localSeeds
+
+            return loadRemoteQuickPickSeeds(limit * REMOTE_HISTORY_LOOKUP_MULTIPLIER)
                 .distinctBy(QuickPickSeed::id)
-                .distinctBy(QuickPickSeed::primaryArtistKey)
                 .take(limit)
         }
 
@@ -104,18 +163,20 @@ class HomeRepository
                     .validRecommendationsFor(seed.id)
             if (radioSongs.isNotEmpty()) return Result.success(radioSongs)
 
-            val searchedSongs =
-                YouTube
-                    .search(
-                        query = seed.searchQuery,
-                        filter = YouTube.SearchFilter.FILTER_SONG,
-                        useAccountContext = true,
-                    ).getOrNullPreservingCancellation()
-                    ?.items
-                    .orEmpty()
-                    .filterIsInstance<SongItem>()
-                    .validRecommendationsFor(seed.id)
-            if (searchedSongs.isNotEmpty()) return Result.success(searchedSongs)
+            if (seed.searchQuery.isNotBlank()) {
+                val searchedSongs =
+                    YouTube
+                        .search(
+                            query = seed.searchQuery,
+                            filter = YouTube.SearchFilter.FILTER_SONG,
+                            useAccountContext = false,
+                        ).getOrNullPreservingCancellation()
+                        ?.items
+                        .orEmpty()
+                        .filterIsInstance<SongItem>()
+                        .validRecommendationsFor(seed.id)
+                if (searchedSongs.isNotEmpty()) return Result.success(searchedSongs)
+            }
 
             val cachedSongs = loadCachedRelatedSongs(seed.id)
             if (cachedSongs.isNotEmpty()) return Result.success(cachedSongs)
@@ -142,9 +203,14 @@ class HomeRepository
 
         private suspend fun loadRemoteQuickPickSeeds(limit: Int): List<QuickPickSeed> {
             val songs =
-                YouTube
-                    .musicHistory()
-                    .getOrNullPreservingCancellation()
+                runCatching {
+                    YouTube
+                        .musicHistory()
+                        .getOrNullPreservingCancellation()
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    Timber.d(throwable, "Skipping remote music history seed lookup")
+                }.getOrNull()
                     ?.sections
                     .orEmpty()
                     .flatMap { section -> section.songs }
@@ -166,7 +232,7 @@ class HomeRepository
             database
                 .getRelatedSongs(seedSongId)
                 .first()
-                .filter { song -> song.isYouTubeRecommendationSeed() }
+                .filter { song -> song.isValidRecommendationSeed() }
                 .map { song -> song.toSongItem() }
                 .validRecommendationsFor(seedSongId)
 
@@ -208,8 +274,11 @@ class HomeRepository
                 endpoint = WatchEndpoint(videoId = id),
             )
 
-        private fun Song.isYouTubeRecommendationSeed(): Boolean =
-            !song.isLocal && !song.isPodcast && id.length == YOUTUBE_VIDEO_ID_LENGTH
+        private fun Song.isValidRecommendationSeed(): Boolean =
+            !song.isLocal &&
+                !song.isPodcast &&
+                id.length == YOUTUBE_VIDEO_ID_LENGTH &&
+                artists.none { artist -> artist.blockedAt != null }
 
         private val Artist.recommendationKey: String
             get() = id?.takeIf(String::isNotBlank) ?: name.lowercase(Locale.ROOT)
@@ -226,5 +295,7 @@ class HomeRepository
         private companion object {
             const val YOUTUBE_VIDEO_ID_LENGTH = 11
             const val REMOTE_HISTORY_LOOKUP_MULTIPLIER = 6
+            const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
+            const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
         }
     }

@@ -7,6 +7,11 @@
 
 package moe.rukamori.archivetune.ui.screens.settings
 
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
@@ -23,6 +28,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +40,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.google.common.collect.ImmutableList
@@ -70,6 +79,8 @@ import moe.rukamori.archivetune.constants.UsbBitPerfectFixedVolumeKey
 import moe.rukamori.archivetune.constants.UsbBitPerfectKey
 import moe.rukamori.archivetune.constants.UsbDacVolumeKey
 import moe.rukamori.archivetune.constants.WakelockKey
+import moe.rukamori.archivetune.models.PlayerOutputDevice
+import moe.rukamori.archivetune.playback.AudioOutputResolver
 import moe.rukamori.archivetune.playback.bitperfect.BitPerfectFallback
 import moe.rukamori.archivetune.playback.bitperfect.BitPerfectOutput
 import moe.rukamori.archivetune.playback.bitperfect.BitPerfectStatus
@@ -87,6 +98,7 @@ import moe.rukamori.archivetune.ui.component.SliderPreference
 import moe.rukamori.archivetune.ui.component.SwitchPreference
 import moe.rukamori.archivetune.ui.component.TextFieldDialog
 import moe.rukamori.archivetune.ui.utils.backToMain
+import moe.rukamori.archivetune.utils.oem.SystemMediaControlResolver
 import moe.rukamori.archivetune.utils.rememberEnumPreference
 import moe.rukamori.archivetune.utils.rememberPreference
 import moe.rukamori.archivetune.viewmodels.PlaybackPerformanceSettingsUiState
@@ -362,6 +374,10 @@ fun PlayerSettings(navController: NavController) {
                 .padding(bottom = SettingsDimensions.ScreenBottomPadding),
         ) {
             PreferenceGroup(title = stringResource(R.string.player)) {
+                item {
+                    AudioOutputDevicePreference()
+                }
+
                 item {
                     EnumListPreference(
                         title = { Text(stringResource(R.string.modules_youtube_quality)) },
@@ -692,6 +708,66 @@ fun PlayerSettings(navController: NavController) {
             }
         }
     }
+}
+
+@Composable
+private fun AudioOutputDevicePreference() {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val fallbackDescription = stringResource(R.string.audio_output_device_desc)
+    val audioManager =
+        remember(context) {
+            context.getSystemService(AudioManager::class.java)
+        }
+    if (audioManager == null) {
+        PreferenceEntry(
+            title = { Text(stringResource(R.string.audio_output_device)) },
+            description = fallbackDescription,
+            icon = { Icon(PlayerOutputDevice.Unknown.imageVector, null) },
+            onClick = { SystemMediaControlResolver.openMediaOutputSwitcher(context) },
+        )
+        return
+    }
+    val audioOutputResolver = remember(audioManager) { AudioOutputResolver(audioManager) }
+    val activeDevice by audioOutputResolver.activeAudioDevice.collectAsStateWithLifecycle()
+
+    DisposableEffect(audioManager, audioOutputResolver, lifecycleOwner) {
+        audioOutputResolver.refresh()
+        val handler = Handler(Looper.getMainLooper())
+        val deviceCallback =
+            object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
+                    if (addedDevices.any { it.isSink }) {
+                        audioOutputResolver.refresh()
+                    }
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>) {
+                    if (removedDevices.any { it.isSink }) {
+                        audioOutputResolver.refresh()
+                    }
+                }
+            }
+        val lifecycleObserver =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    audioOutputResolver.refresh()
+                }
+            }
+        audioManager.registerAudioDeviceCallback(deviceCallback, handler)
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        onDispose {
+            audioManager.unregisterAudioDeviceCallback(deviceCallback)
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        }
+    }
+
+    PreferenceEntry(
+        title = { Text(stringResource(R.string.audio_output_device)) },
+        description = "${activeDevice.name} · $fallbackDescription",
+        icon = { Icon(activeDevice.type.imageVector, null) },
+        onClick = { SystemMediaControlResolver.openMediaOutputSwitcher(context) },
+    )
 }
 
 @Composable

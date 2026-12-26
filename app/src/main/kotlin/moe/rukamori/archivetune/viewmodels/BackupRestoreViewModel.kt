@@ -61,10 +61,10 @@ import moe.rukamori.archivetune.db.entities.SongEntity
 import moe.rukamori.archivetune.extensions.div
 import moe.rukamori.archivetune.extensions.zipInputStream
 import moe.rukamori.archivetune.playback.MusicService
-import moe.rukamori.archivetune.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
 import moe.rukamori.archivetune.playlistexport.ExportPlaylistAsCsvUseCase
 import moe.rukamori.archivetune.playlistexport.ExportablePlaylist
 import moe.rukamori.archivetune.playlistexport.ObserveExportablePlaylistsUseCase
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.updates.WhatsNewRepository
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.reportException
@@ -257,6 +257,7 @@ class BackupRestoreViewModel
     @Inject
     constructor(
         val database: MusicDatabase,
+        private val backupArchiveRepository: BackupArchiveRepository,
         private val createBackupUseCase: CreateBackupUseCase,
         private val backupOperationCoordinator: BackupOperationCoordinator,
         observeScheduledBackupSettings: ObserveScheduledBackupSettingsUseCase,
@@ -599,25 +600,27 @@ class BackupRestoreViewModel
                         )
 
                         val entryNames = ArrayList<String>()
-                        var hasDb = false
+                        var hasPrimaryDb = false
+                        var hasAnyProfileDb = false
                         context.applicationContext.contentResolver.openInputStream(uri)?.use { stream ->
                             stream.zipInputStream().use { zip ->
                                 var entry = zip.nextEntry
                                 while (entry != null) {
                                     entryNames.add(entry.name)
-                                    if (entry.name == InternalDatabase.DB_NAME) hasDb = true
+                                    if (entry.name == InternalDatabase.DB_NAME) hasPrimaryDb = true
+                                    if (BackupArchiveRepository.isBaseProfileDatabaseName(entry.name)) hasAnyProfileDb = true
                                     entry = zip.nextEntry
                                 }
                             }
                         }
-                        if (includeLibrary && !hasDb) throw IllegalStateException("Backup missing database")
+                        if (includeLibrary && !hasAnyProfileDb) throw IllegalStateException("Backup missing database")
                         check(entryNames.size == entryNames.distinct().size) { context.getString(R.string.restore_invalid_file) }
 
                         val restoreEntries =
                             entryNames.filter { name ->
                                 (includeSettings && (name == SETTINGS_XML_FILENAME || name == SETTINGS_FILENAME || name == ModuleRepository.BACKUP_ENTRY)) ||
                                     (
-                                        includeLibrary && (
+                                        includeLibrary && hasPrimaryDb && (
                                             name == InternalDatabase.DB_NAME ||
                                                 name == "${InternalDatabase.DB_NAME}-wal" ||
                                                 name == "${InternalDatabase.DB_NAME}-journal"
@@ -625,7 +628,18 @@ class BackupRestoreViewModel
                                     )
                             }
 
-                        val totalUnits = 1 + (if (includeLibrary) 1 else 0) + restoreEntries.size
+                        val hasProfileArchiveEntries =
+                            entryNames.any { name ->
+                                (includeSettings && name == BackupArchiveRepository.PROFILES_BACKUP_ENTRY) ||
+                                    ((includeSettings || includeLibrary) && BackupArchiveRepository.isProfileAvatarEntry(name)) ||
+                                    (includeLibrary && BackupArchiveRepository.isProfileDatabaseEntry(name) && !name.startsWith(InternalDatabase.DB_NAME))
+                            }
+
+                        val totalUnits =
+                            1 +
+                                (if (includeLibrary) 1 else 0) +
+                                restoreEntries.size +
+                                (if (hasProfileArchiveEntries) 1 else 0)
                         val unitSpan = 100f / totalUnits.coerceAtLeast(1)
                         var completedUnits = 0
 
@@ -637,7 +651,7 @@ class BackupRestoreViewModel
                             emitProgress(title = title, step = step, percent = p, indeterminate = indeterminate)
                         }
 
-                        if (includeLibrary) {
+                        if (includeLibrary && hasPrimaryDb) {
                             databaseRestoreDirectory =
                                 Files.createTempDirectory(context.cacheDir.toPath(), "database-restore-").toFile()
                         }
@@ -701,6 +715,26 @@ class BackupRestoreViewModel
                             databaseRestoreDirectory?.let { directory ->
                                 PendingDatabaseRestore.prepare(context, directory, database.openHelper.writableDatabase.version)
                             }
+
+                            val previousActiveProfileId = AppProfiles.getActiveProfileId(context)
+                            if (hasProfileArchiveEntries) {
+                                emit(
+                                    if (includeLibrary) {
+                                        context.getString(R.string.restore_step_restoring_file, BackupArchiveRepository.PROFILES_BACKUP_ENTRY)
+                                    } else {
+                                        context.getString(R.string.restore_step_restoring_settings)
+                                    },
+                                    indeterminate = true,
+                                )
+                                backupArchiveRepository.restoreProfileArchiveUnlocked(
+                                    uri = uri,
+                                    includeLibrary = includeLibrary,
+                                    includeSettings = includeSettings,
+                                    skipDatabaseNames = if (includeLibrary && hasPrimaryDb) setOf(InternalDatabase.DB_NAME) else emptySet(),
+                                )
+                                completedUnits++
+                            }
+
                             emitProgress(
                                 title = title,
                                 step = context.getString(R.string.restore_step_restarting),
@@ -708,9 +742,16 @@ class BackupRestoreViewModel
                                 indeterminate = true,
                             )
 
-                            try {
-                                context.filesDir.resolve(PERSISTENT_QUEUE_FILE).delete()
-                            } catch (_: Exception) {
+                            val queueFileNamesToClear =
+                                linkedSetOf(
+                                    AppProfiles.queueFileNameFor(previousActiveProfileId),
+                                    AppProfiles.queueFileNameFor(AppProfiles.getActiveProfileId(context)),
+                                )
+                            queueFileNamesToClear.forEach { queueFileName ->
+                                try {
+                                    context.filesDir.resolve(queueFileName).delete()
+                                } catch (_: Exception) {
+                                }
                             }
 
                             if (includeDownloads) {
@@ -1030,8 +1071,15 @@ class BackupRestoreViewModel
                             )
                         }
                         val categories = mutableSetOf<BackupCategory>()
-                        val hasSettings = SETTINGS_XML_FILENAME in entryNames || SETTINGS_FILENAME in entryNames
-                        val hasDb = entryNames.any { it.startsWith(InternalDatabase.DB_NAME) }
+                        val hasSettings =
+                            SETTINGS_XML_FILENAME in entryNames ||
+                                SETTINGS_FILENAME in entryNames ||
+                                BackupArchiveRepository.PROFILES_BACKUP_ENTRY in entryNames
+                        val hasDb =
+                            entryNames.any {
+                                it.startsWith(InternalDatabase.DB_NAME) ||
+                                    BackupArchiveRepository.isProfileDatabaseEntry(it)
+                            }
                         if (hasSettings) {
                             categories.add(BackupCategory.SETTINGS)
                             categories.add(BackupCategory.ACCOUNT)

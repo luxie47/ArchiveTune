@@ -12,8 +12,12 @@ package moe.rukamori.archivetune.ui.component
 import android.os.SystemClock
 import android.view.ViewConfiguration
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -40,12 +44,20 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import dev.chrisbanes.haze.HazeState
+import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.FloatingBarJunctionCornerRadius
 import moe.rukamori.archivetune.constants.FloatingBarOuterCornerRadius
 import moe.rukamori.archivetune.constants.FloatingBarStandaloneCornerRadius
@@ -53,6 +65,7 @@ import moe.rukamori.archivetune.constants.NavigationBarBackgroundStyle
 import moe.rukamori.archivetune.constants.NavigationBarHeight
 import moe.rukamori.archivetune.constants.NavigationBarMaxWidth
 import moe.rukamori.archivetune.constants.NavigationBarMode
+import moe.rukamori.archivetune.profiles.AppProfile
 import moe.rukamori.archivetune.ui.screens.Screens
 
 private val NavigationItemsMaxWidth = 360.dp
@@ -70,6 +83,10 @@ fun FloatingNavigationToolbar(
     isSelected: (Screens) -> Boolean,
     onItemClick: (Screens, Boolean) -> Unit,
     onSearchItemDoubleClick: (() -> Unit)? = null,
+    activeProfile: AppProfile? = null,
+    onProfileClick: (() -> Unit)? = null,
+    onProfileDoubleClick: (() -> Unit)? = null,
+    onProfileLongClick: (() -> Unit)? = null,
 ) {
     if (navigationBarMode == NavigationBarMode.APPLE_MUSIC) {
         AppleMusicNavigationToolbar(
@@ -80,6 +97,10 @@ fun FloatingNavigationToolbar(
             isSelected = isSelected,
             onItemClick = onItemClick,
             onSearchItemDoubleClick = onSearchItemDoubleClick,
+            activeProfile = activeProfile,
+            onProfileClick = onProfileClick,
+            onProfileDoubleClick = onProfileDoubleClick,
+            onProfileLongClick = onProfileLongClick,
         )
         return
     }
@@ -145,10 +166,13 @@ fun FloatingNavigationToolbar(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                    val showProfileItem =
+                        activeProfile != null &&
+                            (onProfileClick != null || onProfileDoubleClick != null || onProfileLongClick != null)
                     Row(
                         modifier =
                             Modifier
-                                .widthIn(max = NavigationItemsMaxWidth)
+                                .widthIn(max = if (showProfileItem) NavigationBarMaxWidth else NavigationItemsMaxWidth)
                                 .fillMaxWidth()
                                 .fillMaxHeight()
                                 .padding(vertical = NavigationItemVerticalPadding),
@@ -186,6 +210,54 @@ fun FloatingNavigationToolbar(
                                     )
                                 },
                             )
+                        }
+                        if (showProfileItem && activeProfile != null) {
+                            val haptic = LocalHapticFeedback.current
+                            val profileDesc = stringResource(R.string.profile_button_desc, activeProfile.name)
+                            val labelColor =
+                                if (pureBlack) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .combinedClickable(
+                                            role = Role.Button,
+                                            onClick = { onProfileClick?.invoke() },
+                                            onDoubleClick = {
+                                                onProfileDoubleClick?.invoke()
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onProfileLongClick?.invoke()
+                                            },
+                                        ).semantics { contentDescription = profileDesc },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                ProfileAvatar(
+                                    profile = activeProfile,
+                                    size = 24.dp,
+                                    containerColor =
+                                        if (pureBlack) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor =
+                                        if (pureBlack) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    borderColor =
+                                        if (pureBlack) Color.White.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                    borderWidth = 1.dp,
+                                    showPersonFallback = true,
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = activeProfile.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = labelColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                            }
                         }
                     }
                 }

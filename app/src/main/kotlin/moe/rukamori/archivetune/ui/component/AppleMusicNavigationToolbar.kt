@@ -13,8 +13,10 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -44,7 +46,10 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -54,8 +59,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import moe.rukamori.archivetune.LocalAnimationsDisabled
+import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.NavigationBarHeight
 import moe.rukamori.archivetune.constants.NavigationBarMaxWidth
+import moe.rukamori.archivetune.profiles.AppProfile
 import moe.rukamori.archivetune.ui.screens.Screens
 
 @Composable
@@ -67,6 +74,10 @@ internal fun AppleMusicNavigationToolbar(
     isSelected: (Screens) -> Boolean,
     onItemClick: (Screens, Boolean) -> Unit,
     onSearchItemDoubleClick: (() -> Unit)?,
+    activeProfile: AppProfile? = null,
+    onProfileClick: (() -> Unit)? = null,
+    onProfileDoubleClick: (() -> Unit)? = null,
+    onProfileLongClick: (() -> Unit)? = null,
 ) {
     val groupedItems = remember(items) { items.filterNot { it == Screens.Search } }
     val hasSearch = Screens.Search in items
@@ -85,19 +96,26 @@ internal fun AppleMusicNavigationToolbar(
         label = "appleMusicSelectionAlpha",
     )
     val indicatorColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
-    Box(
+    val showProfileItem =
+        activeProfile != null &&
+            (onProfileClick != null || onProfileDoubleClick != null || onProfileLongClick != null)
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal)),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.BottomCenter,
     ) {
+        val isCompact = showProfileItem && maxWidth < 336.dp
+        val bubbleSize = if (isCompact) 62.dp else NavigationBarHeight
+        val itemSpacing = if (isCompact) 6.dp else 8.dp
+        val avatarSize = if (isCompact) 32.dp else 36.dp
         Row(
             modifier = Modifier
                 .widthIn(max = NavigationBarMaxWidth)
                 .fillMaxWidth()
-                .height(NavigationBarHeight)
+                .height(bubbleSize)
                 .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(itemSpacing, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (groupedItems.isNotEmpty()) {
@@ -147,7 +165,7 @@ internal fun AppleMusicNavigationToolbar(
                 }
             }
             if (hasSearch) {
-                Box(modifier = Modifier.size(NavigationBarHeight).clip(shape)) {
+                Box(modifier = Modifier.size(bubbleSize).clip(shape)) {
                     FloatingBarGlassBackground(
                         hazeState = hazeState,
                         shape = shape,
@@ -161,6 +179,49 @@ internal fun AppleMusicNavigationToolbar(
                         onItemClick = onItemClick,
                         onSearchItemDoubleClick = onSearchItemDoubleClick,
                     )
+                }
+            }
+            if (showProfileItem && activeProfile != null) {
+                val haptic = LocalHapticFeedback.current
+                val profileDesc = stringResource(R.string.profile_button_desc, activeProfile.name)
+                Box(modifier = Modifier.size(bubbleSize).clip(shape)) {
+                    FloatingBarGlassBackground(
+                        hazeState = hazeState,
+                        shape = shape,
+                        pureBlack = pureBlack,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .clip(shape)
+                                .combinedClickable(
+                                    role = Role.Button,
+                                    onClick = { onProfileClick?.invoke() },
+                                    onDoubleClick = {
+                                        onProfileDoubleClick?.invoke()
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onProfileLongClick?.invoke()
+                                    },
+                                ).semantics { contentDescription = profileDesc },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ProfileAvatar(
+                            profile = activeProfile,
+                            size = avatarSize,
+                            containerColor =
+                                if (pureBlack) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor =
+                                if (pureBlack) Color.White else MaterialTheme.colorScheme.onSurface,
+                            borderColor =
+                                if (pureBlack) Color.White.copy(alpha = 0.3f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                            borderWidth = 1.5.dp,
+                            showPersonFallback = true,
+                        )
+                    }
                 }
             }
         }
