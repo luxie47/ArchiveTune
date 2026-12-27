@@ -568,6 +568,7 @@ fun AodPlayerScreen(
         ) {
             val isLandscapeStandby = maxWidth > maxHeight
             if (isLandscapeStandby) {
+                val standbyArtSize = minOf(maxHeight * 0.42f, 168.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -593,7 +594,6 @@ fun AodPlayerScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                         modifier = Modifier.weight(0.55f).fillMaxHeight(),
                     ) {
-                        val standbyArtSize = minOf(maxHeight * 0.42f, 168.dp)
                         if (showThumbnail && (!isLocked || !minimalLockedState)) {
                             AsyncImage(
                                 model = imageRequest,
