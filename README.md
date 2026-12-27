@@ -85,6 +85,37 @@ If you choose to use a fork, you do so at your own risk.
 
 ---
 
+## ⚡ ArchiveTune Lite (Personal Fork Additions)
+
+This fork keeps all original **ArchiveTune** credits and GPL-3.0 notices intact while adding custom local-first features and lighter release defaults (`moe.rukamori.archivetune.lite`, installs side-by-side with the original app):
+
+- **Local Multi-Profiles (No YouTube Login Needed)**
+  - Separate database, listening history, likes, playlists, queue, Speed Dial, EQ preset, and skip counts per profile (shared downloads & custom EQ presets).
+  - Navbar profile button: **tap or hold** for the slide-up switcher (create, switch, sleep timer, manage); **double-tap** to cycle to the next profile.
+  - Settings → **Profiles**: create, rename, delete (last profile guarded), profile pictures, and **per-profile accent color** swatches with live dynamic tinting.
+  - Multi-profile backup and restore archive support.
+- **Per-Profile "Not Interested" Collection**
+  - Mark any song as **Not interested** from its menu (skips immediately if currently playing).
+  - Automatically hides marked songs from Home/recommendations and auto-skips them in Autoplay/radio (still playable if tapped directly in Library/Search).
+  - Dedicated **Library → Not interested** screen with **Songs** and **Blocked artists** tabs.
+- **Smarter Logged-Out Recommendations & Resilient Autoplay**
+  - Blends 7-day, 30-day, and all-time local plays with a soft `<10s` skip penalty while allowing favorite artists and songs to repeat freely.
+  - Resilient autoplay fallback chain with retry backoff, local-song continuation, and explicit **Play recommended after** / **Stop after this song** menu actions.
+- **Bluetooth Output Pill & Favorite Devices**
+  - Compact live output device pill at the top of the Player and a slide-up device sheet with active output, pinned favorite devices, connected/paired Bluetooth list (Android 12+ permission prompt), and 1-tap system output switcher.
+  - Foreground banner popup when a pinned favorite device connects (**Switch** / **Dismiss**).
+- **Landscape StandBy / AOD Layout**
+  - Automatic split OLED StandBy layout when rotated to landscape (large clock + date + battery on the left, album art + title + artist + synced lyric line + progress + controls on the right), toggleable in AOD settings.
+- **Lite Release Performance Defaults**
+  - Signed arm64 Release build (`ArchiveTune-Lite.apk`), heavy blur/backdrop off by default, Coil tuned (`allowRgb565`, `crossfade` off, `14%` RAM cache, `128 MB` disk cache, smart trimmer on), compressed native libs (`useLegacyPackaging = true`), debug logging off in release, and cached profile reads.
+  - Donate / Support ArchiveTune prompts removed.
+- **Dual Updater & Optional Releases**
+  - Builds `ArchiveTune-Lite.apk` as a GitHub Actions artifact on push. Publishing to **GitHub Releases** is opt-in via manual **Actions → Build Custom APK → Run workflow** (`publish_release`).
+  - Checks `luxie47/ArchiveTune` Releases for updates (**auto-downloads APK** and opens the Android package installer — requires matching persistent keystore secrets for in-place updates).
+  - Also checks `rukamori/ArchiveTune` Releases quietly every 6 hours and shows a dismissible notice (**Download original** / **Stay here**) until the fork is synced.
+
+---
+
 ## 📸 Showcase
 
 <div align="center" id="screenshots">
