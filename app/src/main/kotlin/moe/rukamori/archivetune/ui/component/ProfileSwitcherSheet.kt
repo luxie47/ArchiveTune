@@ -100,20 +100,14 @@ fun ProfileAvatar(
 ) {
     val context = LocalContext.current
     val revision = ProfileAvatarRevision.intValue
-    val avatarFile =
-        remember(profile.avatarPath, revision) {
-            profile.avatarPath
-                ?.takeIf { it.isNotBlank() }
-                ?.let(::File)
-                ?.takeIf { it.isFile && it.length() > 0L }
-        }
+    val avatarPath = profile.avatarPath?.takeIf { it.isNotBlank() }
     val imageRequest =
-        remember(avatarFile, avatarFile?.lastModified(), revision, context) {
-            avatarFile?.let { file ->
-                val cacheKey = "${file.absolutePath}:${file.lastModified()}:$revision"
+        remember(avatarPath, revision, context) {
+            avatarPath?.let { path ->
+                val cacheKey = "$path:$revision"
                 ImageRequest
                     .Builder(context)
-                    .data(file)
+                    .data(File(path))
                     .memoryCacheKey(cacheKey)
                     .diskCacheKey(cacheKey)
                     .build()

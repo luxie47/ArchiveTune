@@ -464,7 +464,7 @@ private fun RecapTopBar(
     callbacks: RecapCallbacks,
 ) {
     val surface = MaterialTheme.colorScheme.surface
-    val disableBlur by rememberPreference(DisableBlurKey, false)
+    val disableBlur by rememberPreference(DisableBlurKey, true)
     val glass = remember(surface, disableBlur) {
         HazeBlurStyle {
             blurEnabled(!disableBlur)

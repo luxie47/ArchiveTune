@@ -90,7 +90,7 @@ fun SearchScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val layoutDirection = LocalLayoutDirection.current
     val playerPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-    val (disableBlur) = rememberPreference(DisableBlurKey, false)
+    val (disableBlur) = rememberPreference(DisableBlurKey, true)
     val tonalStart = MaterialTheme.colorScheme.primaryContainer
     val tonalMiddle = MaterialTheme.colorScheme.secondaryContainer
     val gridState = rememberLazyStaggeredGridState()

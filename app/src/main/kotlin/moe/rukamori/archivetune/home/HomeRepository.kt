@@ -61,7 +61,7 @@ class HomeRepository
 
         val showTonalBackdrop: Flow<Boolean> =
             context.dataStore.data
-                .map { preferences -> preferences[DisableBlurKey] != true }
+                .map { preferences -> preferences[DisableBlurKey] == false }
                 .distinctUntilChanged()
 
         suspend fun loadSkippedSongCounts(): Map<String, Int> {

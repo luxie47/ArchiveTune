@@ -117,6 +117,10 @@
     private void readObject(java.io.ObjectInputStream);
 }
 
+## Local Multi-Profile Serialization Rules
+-keep class moe.rukamori.archivetune.profiles.AppProfile { *; }
+-keep class moe.rukamori.archivetune.backup.ProfilesBackupPayload { *; }
+
 ## Media3 Protection Rules
 # Protect Guava from conflicts with system versions
 -keep class com.google.common.** { *; }

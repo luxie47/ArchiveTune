@@ -82,6 +82,9 @@ object AppProfiles {
     private var snapshotFlow: MutableStateFlow<ProfileSnapshot>? = null
 
     @Volatile
+    private var cachedSnapshot: ProfileSnapshot? = null
+
+    @Volatile
     private var processProfileId: String? = null
 
     fun defaultProfile(): AppProfile =
@@ -117,18 +120,9 @@ object AppProfiles {
         return json.encodeToString(normalized)
     }
 
-    fun getActiveProfileId(context: Context): String {
-        val prefs = prefs(context)
-        val profiles = decodeProfiles(prefs.getString(KEY_PROFILES_JSON, null))
-        val storedId = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)?.takeIf { it.isNotBlank() }
-        if (storedId != null && profiles.any { it.id == storedId }) {
-            return storedId
-        }
-        return profiles.first().id
-    }
+    fun getActiveProfileId(context: Context): String = readSnapshot(context).activeProfileId
 
-    fun getProfiles(context: Context): List<AppProfile> =
-        decodeProfiles(prefs(context).getString(KEY_PROFILES_JSON, null))
+    fun getProfiles(context: Context): List<AppProfile> = readSnapshot(context).profiles
 
     fun getActiveProfile(context: Context): AppProfile = readSnapshot(context).activeProfile
 
@@ -139,6 +133,7 @@ object AppProfiles {
             val current = snapshotFlow
             if (current != null) return current.asStateFlow()
             val initialized = MutableStateFlow(readSnapshotLocked(prefs(context)))
+            cachedSnapshot = initialized.value
             snapshotFlow = initialized
             return initialized.asStateFlow()
         }
@@ -512,10 +507,12 @@ object AppProfiles {
         return result
     }
 
-    private fun readSnapshot(context: Context): ProfileSnapshot =
-        synchronized(lock) {
-            readSnapshotLocked(prefs(appContext(context)))
+    private fun readSnapshot(context: Context): ProfileSnapshot {
+        cachedSnapshot?.let { return it }
+        return synchronized(lock) {
+            cachedSnapshot ?: readSnapshotLocked(prefs(appContext(context))).also { cachedSnapshot = it }
         }
+    }
 
     private fun readSnapshotLocked(prefs: SharedPreferences): ProfileSnapshot {
         val profiles = decodeProfiles(prefs.getString(KEY_PROFILES_JSON, null))
@@ -545,7 +542,9 @@ object AppProfiles {
             .putString(KEY_PROFILES_JSON, json.encodeToString(normalized))
             .putString(KEY_ACTIVE_PROFILE_ID, resolvedActiveId)
             .commit()
-        snapshotFlow?.value = ProfileSnapshot(profiles = normalized, activeProfileId = resolvedActiveId)
+        val snapshot = ProfileSnapshot(profiles = normalized, activeProfileId = resolvedActiveId)
+        cachedSnapshot = snapshot
+        snapshotFlow?.value = snapshot
     }
 
     private fun decodeScaledBitmap(

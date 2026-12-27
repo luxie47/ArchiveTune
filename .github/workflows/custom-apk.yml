@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build FOSS arm64 Debug APK
+    name: Build ArchiveTune Lite (arm64 Release)
     runs-on: ubuntu-latest
 
     steps:
@@ -52,12 +52,76 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build FOSS Mobile arm64 Debug APK
-        run: ./gradlew --console=plain assembleFossMobileArm64Debug
+      - name: Build FOSS Mobile arm64 Release APK
+        run: ./gradlew --console=plain assembleFossMobileArm64Release
+
+      - name: Sign Release APK
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.CUSTOM_KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.CUSTOM_KEY_ALIAS }}
+          STORE_PASS: ${{ secrets.CUSTOM_KEYSTORE_PASSWORD }}
+          KEY_PASS_INPUT: ${{ secrets.CUSTOM_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          if [ -z "$BUILD_TOOLS" ] || [ ! -x "$BUILD_TOOLS/zipalign" ] || [ ! -x "$BUILD_TOOLS/apksigner" ]; then
+            echo "::error::Could not locate zipalign/apksigner in $SDK_ROOT/build-tools"
+            exit 1
+          fi
+
+          UNSIGNED_APK="$(find app/build/outputs/apk -type f -name "*-unsigned.apk" | sort | head -n 1)"
+          if [ -z "$UNSIGNED_APK" ]; then
+            echo "::error::No unsigned release APK found under app/build/outputs/apk"
+            find app/build/outputs/apk -maxdepth 6 -type f || true
+            exit 1
+          fi
+
+          KEYSTORE_FILE="$RUNNER_TEMP/archivetune-lite.keystore"
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
+
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${STORE_PASS:-}" ]; then
+            printf '%s' "$KEYSTORE_B64" | sed '/^-----/d' | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"
+            SIGN_ALIAS="$KEY_ALIAS"
+            SIGN_STORE_PASS="$STORE_PASS"
+            SIGN_KEY_PASS="${KEY_PASS_INPUT:-$STORE_PASS}"
+            echo "Signing with persistent CUSTOM_KEYSTORE secret"
+          else
+            echo "::warning::CUSTOM_KEYSTORE secrets not set; signing with a temporary keystore. Add CUSTOM_KEYSTORE, CUSTOM_KEY_ALIAS, and CUSTOM_KEYSTORE_PASSWORD secrets for seamless in-place future updates."
+            SIGN_ALIAS="archivetunelite"
+            SIGN_STORE_PASS="archivetunelite"
+            SIGN_KEY_PASS="archivetunelite"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -storetype PKCS12 \
+              -alias "$SIGN_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$SIGN_STORE_PASS" \
+              -keypass "$SIGN_KEY_PASS" \
+              -dname "CN=ArchiveTune Lite"
+          fi
+
+          mkdir -p out-apk
+          ALIGNED_APK="$RUNNER_TEMP/aligned.apk"
+          FINAL_APK="out-apk/ArchiveTune-Lite-foss-arm64-release.apk"
+          "$BUILD_TOOLS/zipalign" -f -P 16 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          export SIGN_STORE_PASS SIGN_KEY_PASS
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE_FILE" \
+            --ks-key-alias "$SIGN_ALIAS" \
+            --ks-pass env:SIGN_STORE_PASS \
+            --key-pass env:SIGN_KEY_PASS \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" verify "$FINAL_APK"
+          ls -lh "$FINAL_APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: archivetune-foss-mobile-arm64-debug
-          path: app/build/outputs/apk/**/*.apk
+          name: archivetune-lite-foss-arm64-release
+          path: out-apk/ArchiveTune-Lite-foss-arm64-release.apk
           if-no-files-found: error
