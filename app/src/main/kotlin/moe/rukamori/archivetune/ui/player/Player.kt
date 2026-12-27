@@ -12,6 +12,8 @@ package moe.rukamori.archivetune.ui.player
 import android.content.Context
 import android.database.ContentObserver
 import android.graphics.Bitmap
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -97,6 +99,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -114,6 +117,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -163,6 +167,7 @@ import moe.rukamori.archivetune.viewmodels.ImmersivePlayerViewModel
 import moe.rukamori.archivetune.viewmodels.LyricsSyncOffsetViewModel
 import moe.rukamori.archivetune.viewmodels.QueueViewModel
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import moe.rukamori.archivetune.constants.AodAutoLandscapeStandbyKey
 import moe.rukamori.archivetune.constants.BackdropBlurAmountKey
 import moe.rukamori.archivetune.constants.BackdropEnabledKey
 import moe.rukamori.archivetune.constants.BlurRadiusKey
@@ -455,6 +460,28 @@ fun BottomSheetPlayer(
     val canSkipNext by playerConnection.canSkipNext.collectAsState()
 
     val aodModeEnabled by playerConnection.aodModeEnabled.collectAsStateWithLifecycle()
+    val (autoLandscapeStandby) = rememberPreference(AodAutoLandscapeStandbyKey, defaultValue = true)
+    val activeAudioDevice by playerConnection.service.activeAudioDevice.collectAsStateWithLifecycle()
+    var showAudioOutputSheet by remember { mutableStateOf(false) }
+    var dismissedLandscapeStandby by remember { mutableStateOf(false) }
+    val audioManagerForOutput = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+    DisposableEffect(audioManagerForOutput, playerConnection) {
+        playerConnection.service.refreshActiveDevice()
+        val callback =
+            object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    playerConnection.service.refreshActiveDevice()
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    playerConnection.service.refreshActiveDevice()
+                }
+            }
+        audioManagerForOutput?.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+        onDispose {
+            audioManagerForOutput?.unregisterAudioDeviceCallback(callback)
+        }
+    }
     val currentLyricsEntity by playerConnection.currentLyrics.collectAsStateWithLifecycle(initialValue = null)
     val (thumbnailCornerRadius) = rememberPreference(ThumbnailCornerRadiusKey, defaultValue = 8f)
     val lowDataModeActive = rememberLowDataModeActive()
@@ -1342,6 +1369,23 @@ fun BottomSheetPlayer(
 
 // distance
 
+        val configuration = LocalConfiguration.current
+        val isLandscapeWindow = configuration.screenWidthDp > configuration.screenHeightDp
+        LaunchedEffect(isLandscapeWindow) {
+            if (!isLandscapeWindow) {
+                dismissedLandscapeStandby = false
+            }
+        }
+        val showLandscapeStandby =
+            isLandscapeWindow &&
+                autoLandscapeStandby &&
+                !dismissedLandscapeStandby &&
+                !aodModeEnabled &&
+                state.isExpanded &&
+                mediaMetadata != null &&
+                !isLyricsScreenVisible &&
+                !queueVisible
+
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isLandscape = maxWidth > maxHeight
             val isPortrait = !isLandscape
@@ -1394,6 +1438,14 @@ fun BottomSheetPlayer(
                         onSleepTimerClick = onPlayerSleepTimerClick,
                         onMenuClick = { showPlayerMenu(metadata) },
                         onAddToPlaylistClick = { showChoosePlaylistDialog = true },
+                        outputDeviceButton = {
+                            PlayerAudioOutputPill(
+                                device = activeAudioDevice,
+                                contentColor = v11Palette.onField,
+                                containerColor = v11Palette.onField.copy(alpha = 0.14f),
+                                onClick = { showAudioOutputSheet = true },
+                            )
+                        },
                         landscape = landscape,
                         modifier =
                             Modifier
@@ -2015,6 +2067,41 @@ fun BottomSheetPlayer(
                 onAddToPlaylistClick = { showChoosePlaylistDialog = true },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+
+            if (
+                state.isExpanded &&
+                !aodModeEnabled &&
+                !showLandscapeStandby &&
+                !isLyricsScreenVisible &&
+                !queueVisible &&
+                playerDesignStyle != PlayerDesignStyle.V11 &&
+                mediaMetadata != null
+            ) {
+                val pillContainerColor =
+                    if (TextBackgroundColor.luminance() > 0.5f) {
+                        Color.Black.copy(alpha = 0.34f)
+                    } else {
+                        Color.White.copy(alpha = 0.78f)
+                    }
+                PlayerAudioOutputPill(
+                    device = activeAudioDevice,
+                    contentColor = TextBackgroundColor,
+                    containerColor = pillContainerColor,
+                    onClick = { showAudioOutputSheet = true },
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
+                            .padding(top = 8.dp),
+                )
+            }
+        }
+
+        if (showAudioOutputSheet) {
+            AudioOutputBottomSheet(
+                activeDevice = activeAudioDevice,
+                onDismiss = { showAudioOutputSheet = false },
+            )
         }
 
         mediaMetadata?.let { metadata ->
@@ -2031,7 +2118,7 @@ fun BottomSheetPlayer(
         }
 
         AnimatedVisibility(
-            visible = aodModeEnabled,
+            visible = aodModeEnabled || showLandscapeStandby,
             enter = fadeIn(tween(300)),
             exit = fadeOut(tween(300)),
             modifier =
@@ -2059,7 +2146,13 @@ fun BottomSheetPlayer(
                 onSkipNext = playerConnection::seekToNext,
                 onSeek = { sliderPosition = it },
                 onSeekFinished = onSliderValueChangeFinished,
-                onExit = { playerConnection.aodModeEnabled.value = false },
+                onExit = {
+                    if (aodModeEnabled) {
+                        playerConnection.aodModeEnabled.value = false
+                    } else {
+                        dismissedLandscapeStandby = true
+                    }
+                },
                 lyricsText = currentLyricsEntity?.lyrics,
             )
         }

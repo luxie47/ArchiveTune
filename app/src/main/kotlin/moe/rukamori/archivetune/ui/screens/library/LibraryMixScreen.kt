@@ -239,6 +239,7 @@ fun LibraryMixScreen(
                         onOpenCached = { navController.navigate("cache_playlist/cached") },
                         onOpenLocal = { navController.navigate("local_songs") },
                         onOpenTop = { navController.navigate("top_playlist/$topSize") },
+                        onOpenNotInterested = { navController.navigate("not_interested") },
                         modifier = Modifier.padding(horizontal = LibraryContentHorizontalPadding),
                     )
                 }
@@ -481,6 +482,7 @@ private fun LibraryQuickAccessBento(
     onOpenCached: () -> Unit,
     onOpenLocal: () -> Unit,
     onOpenTop: () -> Unit,
+    onOpenNotInterested: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val heartShape = MaterialShapes.Heart.toShape()
@@ -545,6 +547,13 @@ private fun LibraryQuickAccessBento(
                 modifier = Modifier.weight(1f),
             )
         }
+        QuickAccessTile(
+            title = stringResource(R.string.not_interested),
+            subtitle = stringResource(R.string.not_interested_desc),
+            iconRes = R.drawable.block,
+            accent = MaterialTheme.colorScheme.error,
+            onClick = onOpenNotInterested,
+        )
     }
 }
 

@@ -119,6 +119,8 @@
 
 ## Local Multi-Profile Serialization Rules
 -keep class moe.rukamori.archivetune.profiles.AppProfile { *; }
+-keep class moe.rukamori.archivetune.profiles.BlockedSong { *; }
+-keep class moe.rukamori.archivetune.playback.FavoriteAudioDevice { *; }
 -keep class moe.rukamori.archivetune.backup.ProfilesBackupPayload { *; }
 
 ## Media3 Protection Rules

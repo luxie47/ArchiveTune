@@ -216,6 +216,7 @@ class LoadPersonalizedQuickPicksUseCase
             excludedSongIds: Set<String>,
             limit: Int = DEFAULT_RESULT_LIMIT,
             skippedSongCounts: Map<String, Int> = emptyMap(),
+            blockedSongIds: Set<String> = emptySet(),
         ): Result<List<SongItem>> =
             runCatching {
                 if (limit <= 0) return@runCatching emptyList()
@@ -248,7 +249,7 @@ class LoadPersonalizedQuickPicksUseCase
                 relatedResults.forEachIndexed { seedIndex, result ->
                     val songs = result.getOrNull() ?: return@forEachIndexed
                     songs.distinctBy(SongItem::id).take(RELATED_SONG_LIMIT).forEachIndexed { songIndex, song ->
-                        if (song.id !in seedSongIds) {
+                        if (song.id !in seedSongIds && song.id !in blockedSongIds) {
                             val artistAffinity =
                                 if (
                                     song.artists.any { artist ->

@@ -57,6 +57,7 @@ fun AodClockWidget(
     showBattery: Boolean,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    compactLandscape: Boolean = false,
 ) {
     if (!showClock && !showBattery) return
 
@@ -151,29 +152,31 @@ fun AodClockWidget(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    val stackedSize = if (compactLandscape) 78.sp else 64.sp
+                    val stackedLine = if (compactLandscape) 72.sp else 60.sp
                     Text(
                         text = formattedHours,
-                        fontSize = 64.sp,
+                        fontSize = stackedSize,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 60.sp,
+                        lineHeight = stackedLine,
                         color = Color.White,
                         textAlign = TextAlign.Center,
                     )
                     Text(
                         text = formattedMinutes,
-                        fontSize = 64.sp,
+                        fontSize = stackedSize,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 60.sp,
+                        lineHeight = stackedLine,
                         color = Color.White.copy(alpha = 0.80f),
                         textAlign = TextAlign.Center,
                     )
                 }
             } else if (formattedTime.isNotBlank()) {
                 val (fontSize, fontWeight, fontFamily) = when (clockStyle) {
-                    AodClockStyle.BOLD_DIGITAL -> Triple(44.sp, FontWeight.Black, FontFamily.Monospace)
-                    AodClockStyle.MINIMAL -> Triple(38.sp, FontWeight.Medium, FontFamily.Default)
-                    AodClockStyle.ELEGANT_THIN -> Triple(48.sp, FontWeight.ExtraLight, FontFamily.SansSerif)
-                    AodClockStyle.PIXEL_STACKED -> Triple(44.sp, FontWeight.Bold, FontFamily.Default)
+                    AodClockStyle.BOLD_DIGITAL -> Triple(if (compactLandscape) 64.sp else 44.sp, FontWeight.Black, FontFamily.Monospace)
+                    AodClockStyle.MINIMAL -> Triple(if (compactLandscape) 58.sp else 38.sp, FontWeight.Medium, FontFamily.Default)
+                    AodClockStyle.ELEGANT_THIN -> Triple(if (compactLandscape) 68.sp else 48.sp, FontWeight.ExtraLight, FontFamily.SansSerif)
+                    AodClockStyle.PIXEL_STACKED -> Triple(if (compactLandscape) 64.sp else 44.sp, FontWeight.Bold, FontFamily.Default)
                 }
 
                 Text(

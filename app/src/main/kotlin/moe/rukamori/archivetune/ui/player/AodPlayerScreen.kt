@@ -29,8 +29,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -555,6 +557,130 @@ fun AodPlayerScreen(
             }
         }
 
+        BoxWithConstraints(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .offset { pixelShiftOffset }
+                    .alpha(contentAlpha)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+        ) {
+            val isLandscapeStandby = maxWidth > maxHeight
+            if (isLandscapeStandby) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 28.dp, vertical = 20.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.weight(0.45f).fillMaxHeight(),
+                    ) {
+                        AodClockWidget(
+                            showClock = showClock,
+                            clockStyle = clockStyle,
+                            showBattery = showBattery,
+                            accentColor = accentColor,
+                            compactLandscape = true,
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                        modifier = Modifier.weight(0.55f).fillMaxHeight(),
+                    ) {
+                        val standbyArtSize = minOf(maxHeight * 0.42f, 168.dp)
+                        if (showThumbnail && (!isLocked || !minimalLockedState)) {
+                            AsyncImage(
+                                model = imageRequest,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(standbyArtSize).clip(thumbnailShape),
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = mediaMetadata.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().then(if (marqueeTitles) Modifier.basicMarquee() else Modifier),
+                            )
+                            if ((!isLocked || !minimalLockedState) && showArtist && artistText.isNotBlank()) {
+                                Text(
+                                    text = artistText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = White65,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if ((!isLocked || !minimalLockedState) && showLyricTicker && !lyricsTickerText.isNullOrBlank()) {
+                                Text(
+                                    text = lyricsTickerText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accentColor.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().basicMarquee(),
+                                )
+                            }
+                        }
+                        if (showProgress && !isAmbient && (!isLocked || !minimalLockedState)) {
+                            AodSliderSection(
+                                position = position,
+                                duration = duration,
+                                sliderPosition = sliderPosition,
+                                accentColor = accentColor,
+                                showTimeLabels = showTimeLabels,
+                                onSeek = {
+                                    resetInteraction()
+                                    onSeek(it)
+                                },
+                                onSeekFinished = {
+                                    resetInteraction()
+                                    onSeekFinished()
+                                },
+                            )
+                        }
+                        if (showControls && !isAmbient && !isLocked) {
+                            AodControls(
+                                isPlaying = isPlaying,
+                                canSkipPrevious = canSkipPrevious,
+                                canSkipNext = canSkipNext,
+                                controlStyle = controlStyle,
+                                controlSize = controlSize.coerceIn(52f, 68f),
+                                accentColor = accentColor,
+                                onPlayPause = {
+                                    resetInteraction()
+                                    onPlayPause()
+                                },
+                                onSkipPrevious = {
+                                    resetInteraction()
+                                    onSkipPrevious()
+                                },
+                                onSkipNext = {
+                                    resetInteraction()
+                                    onSkipNext()
+                                },
+                            )
+                        }
+                    }
+                }
+            } else {
         Column(
             horizontalAlignment = textHorizontalAlignment,
             verticalArrangement = Arrangement.spacedBy(verticalSpacing.coerceIn(8f, 36f).dp),
@@ -562,10 +688,6 @@ fun AodPlayerScreen(
                 Modifier
                     .align(contentAlignment)
                     .fillMaxWidth()
-                    .offset { pixelShiftOffset }
-                    .alpha(contentAlpha)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
                     .padding(horizontal = horizontalPadding.coerceIn(16f, 72f).dp)
                     .padding(vertical = 32.dp),
         ) {
@@ -744,6 +866,8 @@ fun AodPlayerScreen(
                     },
                     modifier = Modifier.padding(top = 12.dp),
                 )
+            }
+        }
             }
         }
 

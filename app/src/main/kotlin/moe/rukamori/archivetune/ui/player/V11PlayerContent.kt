@@ -235,6 +235,7 @@ fun V11PlayerContent(
     onSleepTimerClick: () -> Unit,
     onMenuClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
+    outputDeviceButton: (@Composable () -> Unit)? = null,
     landscape: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -286,6 +287,7 @@ fun V11PlayerContent(
             palette = palette,
             onCollapseClick = onCollapseClick,
             onMenuClick = onMenuClick,
+            outputDeviceButton = outputDeviceButton,
         )
     }
     val details: @Composable (compact: Boolean, wide: Boolean) -> Unit = { compact, wide ->
@@ -424,6 +426,7 @@ private fun V11Header(
     palette: V11Palette,
     onCollapseClick: () -> Unit,
     onMenuClick: () -> Unit,
+    outputDeviceButton: (@Composable () -> Unit)? = null,
 ) {
     val iconColors = IconButtonDefaults.iconButtonColors(contentColor = palette.onField)
     Row(
@@ -456,6 +459,9 @@ private fun V11Header(
                     modifier = Modifier.basicMarquee(),
                 )
             }
+        }
+        if (outputDeviceButton != null) {
+            outputDeviceButton()
         }
         IconButton(onClick = onMenuClick, shapes = IconButtonDefaults.shapes(), colors = iconColors) {
             Icon(

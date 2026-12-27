@@ -574,6 +574,10 @@ class MusicService :
     val stopAfterCurrent = MutableStateFlow(false)
     var queueTitle: String? = null
     private var blockedArtistIds: Set<String> = emptySet()
+    @Volatile
+    private var blockedSongIds: Set<String> = emptySet()
+    private var consecutiveBlockedAutoSkips: Int = 0
+    private var isAutoSkippingBlockedSong: Boolean = false
     private var hideMusicVideos = false
     private var infiniteQueueJob: Job? = null
     private var infiniteQueueRetryJob: Job? = null
@@ -1347,6 +1351,13 @@ class MusicService :
             .collect(scope) { updatedBlockedArtistIds ->
                 blockedArtistIds = updatedBlockedArtistIds
                 removeBlockedArtistItems(updatedBlockedArtistIds)
+            }
+        AppProfiles
+            .observeBlockedSongs(this)
+            .map { songs -> songs.mapTo(HashSet(songs.size)) { it.id } }
+            .distinctUntilChanged()
+            .collect(scope) { updatedBlockedSongIds ->
+                blockedSongIds = updatedBlockedSongIds
             }
         dataStore.data
             .map { preferences -> preferences[HideVideoKey] ?: false }
@@ -4910,6 +4921,7 @@ class MusicService :
                 .filterExplicit(hideExplicit)
                 .filterVideo(hideVideo)
                 .filterBlockedArtists(blockedIds)
+                .filterNot { it.mediaId in blockedSongIds }
                 .distinctBy { it.mediaId }
 
         val unseen = filtered.filterNot { it.mediaId in knownIds }
@@ -4948,6 +4960,7 @@ class MusicService :
                 .filterExplicit(hideExplicit)
                 .filterVideo(hideVideo)
                 .filterBlockedArtists(blockedIds)
+                .filterNot { it.mediaId in blockedSongIds }
                 .distinctBy { it.mediaId }
                 .filterNot { it.mediaId in knownIds }
                 .map { it.withQueueEntry(recommended = true) }
@@ -7676,6 +7689,35 @@ class MusicService :
             beginSkipTrackSession(mediaItem)
             pauseFromStopAfterCurrent()
             return
+        }
+
+        val isAutoBlockedTransition =
+            reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                (isAutoSkippingBlockedSong && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+        isAutoSkippingBlockedSong = false
+        if (
+            isAutoBlockedTransition &&
+            mediaItem != null &&
+            mediaItem.mediaId in blockedSongIds
+        ) {
+            val maxSkips = player.mediaItemCount.coerceAtLeast(1)
+            if (consecutiveBlockedAutoSkips < maxSkips && player.hasNextMediaItem()) {
+                consecutiveBlockedAutoSkips += 1
+                isAutoSkippingBlockedSong = true
+                suppressNextSkipSignal = true
+                beginSkipTrackSession(mediaItem)
+                player.seekToNextMediaItem()
+                return
+            } else {
+                consecutiveBlockedAutoSkips = 0
+                player.pause()
+                if (!stopAfterCurrent.value) {
+                    onInfiniteQueueEnabled()
+                }
+                return
+            }
+        } else {
+            consecutiveBlockedAutoSkips = 0
         }
 
         recordSkipDislikeIfEligible(

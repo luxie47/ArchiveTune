@@ -18,8 +18,10 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
+import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.allowHardware
+import coil3.request.allowRgb565
 import coil3.request.crossfade
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -133,12 +135,16 @@ class App :
         super.onCreate()
         instance = this
         if (currentProcessName()?.endsWith(":crash") == true) {
-            Timber.plant(Timber.DebugTree())
+            if (BuildConfig.DEBUG) {
+                Timber.plant(Timber.DebugTree())
+            }
             return
         }
         BotGuardTokenGenerator.initialize(this)
         PreferenceStore.start(this)
-        Timber.plant(Timber.DebugTree())
+        if (BuildConfig.DEBUG) {
+            Timber.plant(Timber.DebugTree())
+        }
         try {
             Timber.plant(
                 moe.rukamori.archivetune.utils
@@ -406,7 +412,7 @@ class App :
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        val smartTrimmer = dataStore[SmartTrimmerKey] ?: false
+        val smartTrimmer = dataStore[SmartTrimmerKey] ?: true
         val imageCacheConfig = resolveImageDiskCacheConfig(dataStore[MaxImageCacheSizeKey])
 
         val diskCache =
@@ -422,8 +428,15 @@ class App :
 
         return ImageLoader
             .Builder(this)
-            .crossfade(true)
+            .crossfade(false)
+            .allowRgb565(true)
             .allowHardware(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            .memoryCache {
+                MemoryCache
+                    .Builder()
+                    .maxSizePercent(this, 0.14)
+                    .build()
+            }
             .diskCache(diskCache)
             .diskCachePolicy(imageCacheConfig.policy)
             .components {
@@ -487,7 +500,7 @@ internal data class ImageDiskCacheConfig(
 )
 
 internal fun resolveImageDiskCacheConfig(maxImageCacheSizeMb: Int?): ImageDiskCacheConfig {
-    val sizeMb = maxImageCacheSizeMb ?: 512
+    val sizeMb = maxImageCacheSizeMb ?: 128
     if (sizeMb == 0) return ImageDiskCacheConfig(policy = CachePolicy.DISABLED, maxSizeBytes = 1L)
     if (sizeMb < 0) return ImageDiskCacheConfig(policy = CachePolicy.ENABLED, maxSizeBytes = Long.MAX_VALUE)
     val bytesPerMb = 1024L * 1024L

@@ -56,7 +56,7 @@ object AppUpdateInstaller {
         url: String,
         onProgress: (Progress) -> Unit,
     ): File = downloadMutex.withLock {
-        check(BuildConfig.DISTRIBUTION == "gms") { "In-app updates are only available for GMS builds" }
+        check(BuildConfig.DISTRIBUTION in setOf("gms", "foss")) { "In-app updates are only available for GMS/FOSS builds" }
         withContext(Dispatchers.IO) {
             val updateDir = File(context.cacheDir, UpdateDirectoryName)
             if (!updateDir.isDirectory && !updateDir.mkdirs()) {

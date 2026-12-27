@@ -43,6 +43,7 @@ import moe.rukamori.archivetune.constants.YtmSyncKey
 import moe.rukamori.archivetune.db.MusicDatabase
 import moe.rukamori.archivetune.db.entities.*
 import moe.rukamori.archivetune.extensions.filterBlockedArtists
+import moe.rukamori.archivetune.extensions.filterBlockedSongs
 import moe.rukamori.archivetune.extensions.toEnum
 import moe.rukamori.archivetune.home.HomeAction
 import moe.rukamori.archivetune.home.HomeEvent
@@ -271,18 +272,28 @@ class HomeViewModel
                 .map { (settings, _) -> settings }
                 .distinctUntilChanged()
 
+        private val blockedSongIdsFlow: Flow<Set<String>> =
+            AppProfiles
+                .observeBlockedSongs(context)
+                .map { songs -> songs.mapTo(HashSet(songs.size)) { it.id } }
+                .distinctUntilChanged()
+
         private val localContent =
             combine(
                 quickPicks,
                 speedDialItems,
                 forgottenFavorites,
                 keepListening,
-            ) { quickPicks, speedDialItems, forgottenFavorites, keepListening ->
+                blockedSongIdsFlow,
+            ) { quickPicks, speedDialItems, forgottenFavorites, keepListening, blockedSongIds ->
                 HomeLocalContent(
-                    quickPicks = quickPicks.orEmpty(),
+                    quickPicks = quickPicks.orEmpty().filterNot { it.id in blockedSongIds },
                     speedDialItems = speedDialItems,
-                    forgottenFavorites = forgottenFavorites.orEmpty(),
-                    keepListening = keepListening.orEmpty(),
+                    forgottenFavorites = forgottenFavorites.orEmpty().filterNot { it.id in blockedSongIds },
+                    keepListening =
+                        keepListening.orEmpty().filterNot { item ->
+                            item is Song && item.id in blockedSongIds
+                        },
                 )
             }
 
@@ -307,6 +318,36 @@ class HomeViewModel
                 content.copy(accountImageUrl = accountImageUrl)
             }.combine(communitySection) { content, communitySection ->
                 content.copy(communitySection = communitySection)
+            }.combine(blockedSongIdsFlow) { content, blockedSongIds ->
+                if (blockedSongIds.isEmpty()) {
+                    content
+                } else {
+                    content.copy(
+                        homePage =
+                            content.homePage?.let { page ->
+                                page.copy(
+                                    sections =
+                                        page.sections.mapNotNull { section ->
+                                            section.copy(
+                                                items = section.items.filterBlockedSongs(blockedSongIds),
+                                            ).takeIf(HomePage.Section::hasVisibleContent)
+                                        },
+                                )
+                            },
+                        remoteQuickPicks =
+                            content.remoteQuickPicks?.let { section ->
+                                section.copy(
+                                    items = section.items.filterBlockedSongs(blockedSongIds),
+                                ).takeIf(HomePage.Section::hasVisibleContent)
+                            },
+                        similarRecommendations =
+                            content.similarRecommendations.mapNotNull { rec ->
+                                rec.copy(
+                                    items = rec.items.filterBlockedSongs(blockedSongIds),
+                                ).takeIf { it.items.isNotEmpty() }
+                            },
+                    )
+                }
             }
 
         private val homeContent =
@@ -414,12 +455,14 @@ class HomeViewModel
             val hideExplicit = context.dataStore.get(HideExplicitKey, false)
             val hideVideo = context.dataStore.get(HideVideoKey, false)
             val blockedArtistIds = database.getBlockedArtistIds().toSet()
+            val blockedSongIds = AppProfiles.getBlockedSongIds(context)
             val filteredItems =
                 filterAiContent(
                     section.items
                         .filterExplicit(hideExplicit)
                         .filterVideo(hideVideo)
-                        .filterBlockedArtists(blockedArtistIds),
+                        .filterBlockedArtists(blockedArtistIds)
+                        .filterBlockedSongs(blockedSongIds),
                     loadAiContentFilterPolicy(),
                 )
             val visibleSongIds = filteredItems.filterIsInstance<SongItem>().mapTo(mutableSetOf(), SongItem::id)
@@ -436,10 +479,12 @@ class HomeViewModel
             if (quickPicksMode.first() != QuickPicks.QUICK_PICKS) return false
             val excludedSongIds = remoteQuickPicks.value?.items.orEmpty().mapTo(mutableSetOf(), YTItem::id)
             val skippedSongCounts = homeRepository.loadSkippedSongCounts()
+            val blockedSongIds = AppProfiles.getBlockedSongIds(context)
             val songs =
                 loadPersonalizedQuickPicksUseCase(
                     excludedSongIds = excludedSongIds,
                     skippedSongCounts = skippedSongCounts,
+                    blockedSongIds = blockedSongIds,
                 ).getOrElse { throwable ->
                     if (throwable is CancellationException) throw throwable
                     reportException(throwable)
@@ -459,11 +504,17 @@ class HomeViewModel
             return true
         }
 
-        private fun List<Song>.toQuickPickSample(): List<Song> =
-            filter { song -> !song.song.isPodcast && song.artists.none { it.blockedAt != null } }
+        private fun List<Song>.toQuickPickSample(): List<Song> {
+            val blockedSongIds = AppProfiles.getBlockedSongIds(context)
+            return filter { song ->
+                !song.song.isPodcast &&
+                    song.id !in blockedSongIds &&
+                    song.artists.none { it.blockedAt != null }
+            }
                 .distinctBy { it.id }
                 .shuffled()
                 .take(20)
+        }
 
         private fun List<Song>.hasSameSongIdsAs(other: List<Song>): Boolean {
             if (size != other.size) return false
@@ -752,6 +803,7 @@ class HomeViewModel
             val hideExplicit = context.dataStore.get(HideExplicitKey, false)
             val hideVideo = context.dataStore.get(HideVideoKey, false)
             val blockedArtistIds = database.getBlockedArtistIds().toSet()
+            val blockedSongIds = AppProfiles.getBlockedSongIds(context)
             val aiContentFilterPolicy = loadAiContentFilterPolicy()
             val now = LocalDateTime.now().toInstant(ZoneOffset.UTC).toEpochMilli()
 
@@ -777,7 +829,8 @@ class HomeViewModel
                                 items
                                     .filterExplicit(hideExplicit)
                                     .filterVideo(hideVideo)
-                                    .filterBlockedArtists(blockedArtistIds),
+                                    .filterBlockedArtists(blockedArtistIds)
+                                    .filterBlockedSongs(blockedSongIds),
                                 aiContentFilterPolicy,
                             ).shuffled()
                                 .ifEmpty { return@mapNotNull null },
@@ -806,7 +859,8 @@ class HomeViewModel
                                 items
                                     .filterExplicit(hideExplicit)
                                     .filterVideo(hideVideo)
-                                    .filterBlockedArtists(blockedArtistIds),
+                                    .filterBlockedArtists(blockedArtistIds)
+                                    .filterBlockedSongs(blockedSongIds),
                                 aiContentFilterPolicy,
                             ).shuffled()
                                 .ifEmpty { return@mapNotNull null },
@@ -845,6 +899,7 @@ class HomeViewModel
                     !song.song.isPodcast &&
                         !song.song.isLocal &&
                         song.id.length == YOUTUBE_VIDEO_ID_LENGTH &&
+                        song.id !in AppProfiles.getBlockedSongIds(context) &&
                         song.artists.none { artist -> artist.blockedAt != null }
                 }.shuffled()
 
@@ -984,6 +1039,7 @@ class HomeViewModel
                         !cached.song.isLocal &&
                         !cached.song.isPodcast &&
                         cached.id.length == YOUTUBE_VIDEO_ID_LENGTH &&
+                        cached.id !in AppProfiles.getBlockedSongIds(context) &&
                         cached.artists.none { artist -> artist.blockedAt != null }
                 }.map { cached ->
                     SongItem(

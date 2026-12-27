@@ -80,6 +80,7 @@ class AppUpdateViewModel @Inject constructor(
     private var downloadJob: Job? = null
     private var downloadedApk: File? = null
     private var leaving = false
+    private var autoDownloadStarted = false
 
     init {
         checkForUpdate(savedStateHandle["forceRefresh"] ?: false)
@@ -111,7 +112,17 @@ class AppUpdateViewModel @Inject constructor(
     private fun publishRelease(release: AppUpdateRelease?) {
         downloadedApk = null
         if (release?.isMandatory == true) savedStateHandle["requiredInstalledVersion"] = BuildConfig.VERSION_NAME
-        mutableState.value = release?.let { AppUpdateState.Success(it) } ?: AppUpdateState.Empty
+        val nextState = release?.let { AppUpdateState.Success(it) } ?: AppUpdateState.Empty
+        mutableState.value = nextState
+        if (
+            !autoDownloadStarted &&
+            nextState is AppUpdateState.Success &&
+            nextState.release.isUpdateAvailable &&
+            nextState.release.canInstallInApp
+        ) {
+            autoDownloadStarted = true
+            download(nextState)
+        }
     }
 
     fun primaryAction() {

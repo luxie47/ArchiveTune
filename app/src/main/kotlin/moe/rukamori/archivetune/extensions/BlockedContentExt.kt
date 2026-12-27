@@ -46,3 +46,27 @@ fun BrowseResult.filterBlockedArtists(blockedArtistIds: Set<String>): BrowseResu
             },
     )
 }
+
+fun <T : YTItem> List<T>.filterBlockedSongs(blockedSongIds: Set<String>): List<T> {
+    if (blockedSongIds.isEmpty()) return this
+
+    return filter { item ->
+        item !is SongItem || item.id !in blockedSongIds
+    }
+}
+
+fun BrowseResult.filterBlockedSongs(blockedSongIds: Set<String>): BrowseResult {
+    if (blockedSongIds.isEmpty()) return this
+
+    return copy(
+        items =
+            items.mapNotNull { section ->
+                section.copy(
+                    items =
+                        section.items
+                            .filterBlockedSongs(blockedSongIds)
+                            .ifEmpty { return@mapNotNull null },
+                )
+            },
+    )
+}

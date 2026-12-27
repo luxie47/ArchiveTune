@@ -278,6 +278,7 @@ class HomeRepository
             !song.isLocal &&
                 !song.isPodcast &&
                 id.length == YOUTUBE_VIDEO_ID_LENGTH &&
+                id !in AppProfiles.getBlockedSongIds(context) &&
                 artists.none { artist -> artist.blockedAt != null }
 
         private val Artist.recommendationKey: String

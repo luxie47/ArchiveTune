@@ -84,6 +84,7 @@ import moe.rukamori.archivetune.profiles.AppProfile
 import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.ui.component.CreateProfileDialog
 import moe.rukamori.archivetune.ui.component.IconButton
+import moe.rukamori.archivetune.ui.component.ProfileAccentColorPicker
 import moe.rukamori.archivetune.ui.component.ProfileAvatar
 import moe.rukamori.archivetune.ui.component.ProfileAvatarRevision
 import moe.rukamori.archivetune.ui.utils.appBarScrollBehavior
@@ -251,6 +252,11 @@ fun ProfilesSettings(navController: NavController) {
                         }
                     },
                     onRename = { renameTarget = profile },
+                    onAccentChange = { argb ->
+                        scope.launch(Dispatchers.IO) {
+                            AppProfiles.updateProfileAccent(context, profile.id, argb)
+                        }
+                    },
                     onDelete = { deleteTarget = profile },
                     modifier =
                         Modifier
@@ -279,12 +285,12 @@ fun ProfilesSettings(navController: NavController) {
     if (showCreateDialog) {
         CreateProfileDialog(
             onDismiss = { showCreateDialog = false },
-            onCreate = { name, avatarUri, switchImmediately ->
+            onCreate = { name, avatarUri, accentColorArgb, switchImmediately ->
                 showCreateDialog = false
                 scope.launch {
                     val created =
                         withContext(Dispatchers.IO) {
-                            AppProfiles.createProfile(context, name, avatarUri)
+                            AppProfiles.createProfile(context, name, avatarUri, accentColorArgb)
                         }
                     ProfileAvatarRevision.intValue += 1
                     if (switchImmediately) {
@@ -385,6 +391,7 @@ private fun ProfileSettingsCard(
     onChangePicture: () -> Unit,
     onRemovePicture: () -> Unit,
     onRename: () -> Unit,
+    onAccentChange: (Long?) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -573,6 +580,19 @@ private fun ProfileSettingsCard(
                         maxLines = 1,
                     )
                 }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.profile_accent_color),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                ProfileAccentColorPicker(
+                    selectedColorArgb = profile.accentColorArgb,
+                    onSelect = onAccentChange,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

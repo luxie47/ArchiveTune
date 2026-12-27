@@ -7,6 +7,7 @@
 
 package moe.rukamori.archivetune.utils
 
+import android.content.Context
 import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import io.ktor.client.HttpClient
@@ -64,6 +65,17 @@ object Updater {
         get() = BuildConfig.RELEASE_GITHUB_REPO
 
     private const val CommitHistoryBaseUrl = "https://api.github.com/repos/rukamori/ArchiveTune"
+    private const val UpstreamPrefsName = "upstream_update_prefs"
+    private const val KeyUpstreamVersion = "upstreamLatestVersion"
+    private const val KeyUpstreamUrl = "upstreamLatestUrl"
+    private const val KeyUpstreamCheckedAt = "upstreamCheckedAt"
+    private const val KeyUpstreamDismissedVersion = "upstreamDismissedVersion"
+    private const val LiteArtifactName = "ArchiveTune-Lite.apk"
+
+    data class UpstreamReleaseNotice(
+        val version: String,
+        val htmlUrl: String,
+    )
 
     private val stableReleaseBaseUrl: String
         get() = "https://github.com/$releaseOwner/$releaseRepo/releases"
@@ -81,7 +93,7 @@ object Updater {
                 }
 
     private val canDownloadUpdatesDirectly: Boolean
-        get() = BuildConfig.DISTRIBUTION == "gms"
+        get() = BuildConfig.DISTRIBUTION in setOf("gms", "foss")
 
     private val releaseArtifactPrefix: String
         get() =
@@ -261,10 +273,14 @@ object Updater {
         val assets = item.optJSONArray("assets")
         val asset =
             assets?.let { releaseAssets ->
-                (0 until releaseAssets.length())
-                    .asSequence()
-                    .mapNotNull(releaseAssets::optJSONObject)
-                    .firstOrNull { asset -> asset.optString("name") == expectedArtifactName }
+                val list =
+                    (0 until releaseAssets.length())
+                        .asSequence()
+                        .mapNotNull(releaseAssets::optJSONObject)
+                        .toList()
+                list.firstOrNull { asset -> asset.optString("name").equals(LiteArtifactName, ignoreCase = true) }
+                    ?: list.firstOrNull { asset -> asset.optString("name") == expectedArtifactName }
+                    ?: list.firstOrNull { asset -> asset.optString("name").endsWith(".apk", ignoreCase = true) }
             }
         val assetDownloadUrl = asset?.optString("browser_download_url")?.takeIf { it.isNotBlank() }
         val downloadUrl = item.optString("download_url").takeIf { !item.isNull("download_url") && it.isNotBlank() }
@@ -433,7 +449,7 @@ object Updater {
             return "$stableReleaseBaseUrl/latest"
         }
 
-        val artifactName = stableReleaseArtifactName()
+        val artifactName = LiteArtifactName
         latestReleaseDownloadUrl?.let { return it }
         val tag = latestReleaseTag
         if (tag != null) {
@@ -445,11 +461,75 @@ object Updater {
     internal fun getReleaseDownloadUrl(release: ReleaseInfo): String =
         if (canDownloadUpdatesDirectly) {
             release.downloadUrl
-                ?: "$stableReleaseBaseUrl/download/${Uri.encode(release.tagName)}/${stableReleaseArtifactName()}"
+                ?: "$stableReleaseBaseUrl/download/${Uri.encode(release.tagName)}/$LiteArtifactName"
         } else {
             release.htmlUrl.takeIf { it.startsWith("$stableReleaseBaseUrl/tag/") }
                 ?: getReleasePageUrl(getReleaseVersionName(release))
         }
+
+    suspend fun checkUpstreamOriginalRelease(
+        context: Context,
+        forceRefresh: Boolean = false,
+    ): UpstreamReleaseNotice? =
+        runCatchingCancellable {
+            val prefs = (context.applicationContext ?: context).getSharedPreferences(UpstreamPrefsName, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val lastCheckedAt = prefs.getLong(KeyUpstreamCheckedAt, 0L)
+            val dismissedVersion = prefs.getString(KeyUpstreamDismissedVersion, null)
+
+            var version = prefs.getString(KeyUpstreamVersion, null)
+            var htmlUrl = prefs.getString(KeyUpstreamUrl, null)
+            val shouldFetch = forceRefresh || version.isNullOrBlank() || (now - lastCheckedAt) >= ReleaseCacheCheckIntervalMs
+
+            if (shouldFetch) {
+                val response =
+                    client.get("$CommitHistoryBaseUrl/releases/latest") {
+                        timeout { requestTimeoutMillis = 10_000 }
+                        headers {
+                            append("Accept", "application/vnd.github+json")
+                            append("User-Agent", "ArchiveTune-Lite")
+                        }
+                    }
+                if (response.status.value in 200..299) {
+                    val obj = JSONObject(response.bodyAsText())
+                    val tag = obj.optString("tag_name", "").trim()
+                    val name = obj.optString("name", "").trim()
+                    val parsedVersion = parseSemVerOrNull(tag)?.normalizedName()
+                        ?: parseSemVerOrNull(name)?.normalizedName()
+                        ?: tag.removePrefix("v").ifBlank { name }
+                    val url = obj.optString("html_url", "").ifBlank { "https://github.com/rukamori/ArchiveTune/releases/latest" }
+                    if (parsedVersion.isNotBlank()) {
+                        version = parsedVersion
+                        htmlUrl = url
+                        prefs.edit()
+                            .putString(KeyUpstreamVersion, parsedVersion)
+                            .putString(KeyUpstreamUrl, url)
+                            .putLong(KeyUpstreamCheckedAt, now)
+                            .apply()
+                    }
+                }
+            }
+
+            val latest = version?.takeIf { it.isNotBlank() } ?: return@runCatchingCancellable null
+            if (latest == dismissedVersion) return@runCatchingCancellable null
+            if (!isUpdateAvailable(latest, BuildConfig.VERSION_NAME)) return@runCatchingCancellable null
+            UpstreamReleaseNotice(
+                version = latest,
+                htmlUrl = htmlUrl?.takeIf { it.startsWith("https://") }
+                    ?: "https://github.com/rukamori/ArchiveTune/releases/latest",
+            )
+        }.getOrNull()
+
+    fun dismissUpstreamVersion(
+        context: Context,
+        version: String,
+    ) {
+        (context.applicationContext ?: context)
+            .getSharedPreferences(UpstreamPrefsName, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KeyUpstreamDismissedVersion, version)
+            .apply()
+    }
 
     suspend fun getAllReleases(
         perPage: Int = 30,

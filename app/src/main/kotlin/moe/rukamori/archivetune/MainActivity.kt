@@ -13,6 +13,11 @@ import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
@@ -272,6 +277,8 @@ import moe.rukamori.archivetune.musicrecognition.openMusicRecognition
 import moe.rukamori.archivetune.onboarding.OnboardingScreenState
 import moe.rukamori.archivetune.onboarding.OnboardingViewModel
 import moe.rukamori.archivetune.playback.DownloadUtil
+import moe.rukamori.archivetune.playback.FavoriteAudioDevice
+import moe.rukamori.archivetune.playback.FavoriteAudioDevices
 import moe.rukamori.archivetune.playback.MusicService
 import moe.rukamori.archivetune.playback.MusicService.MusicBinder
 import moe.rukamori.archivetune.playback.PlayerConnection
@@ -304,6 +311,7 @@ import moe.rukamori.archivetune.ui.component.shimmer.ShimmerTheme
 import moe.rukamori.archivetune.ui.menu.YouTubeSongMenu
 import moe.rukamori.archivetune.ui.player.BottomSheetPlayer
 import moe.rukamori.archivetune.ui.player.EditorialMorphShape
+import moe.rukamori.archivetune.ui.player.FavoriteDeviceConnectedBanner
 import moe.rukamori.archivetune.ui.player.SleepTimerBottomSheet
 import moe.rukamori.archivetune.ui.screens.library.LibraryHeaderContentPadding
 import moe.rukamori.archivetune.ui.screens.LOGIN_ROUTE
@@ -334,6 +342,7 @@ import moe.rukamori.archivetune.ui.theme.extractWallpaperThemeColor
 import moe.rukamori.archivetune.ui.utils.LocalIsTvDevice
 import moe.rukamori.archivetune.ui.utils.TvRippleThemeConfiguration
 import moe.rukamori.archivetune.ui.utils.appBarScrollBehavior
+import moe.rukamori.archivetune.utils.oem.SystemMediaControlResolver
 import moe.rukamori.archivetune.ui.utils.backToMain
 import moe.rukamori.archivetune.ui.utils.isTvDevice
 import moe.rukamori.archivetune.ui.utils.navigateToAlbum
@@ -781,6 +790,13 @@ class MainActivity : ComponentActivity() {
                         .MenuState()
                 }
             var presentedUpdateVersion by rememberSaveable { mutableStateOf<String?>(null) }
+            var upstreamNotice by remember { mutableStateOf<Updater.UpstreamReleaseNotice?>(null) }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(5_000L)
+                upstreamNotice = withContext(Dispatchers.IO) {
+                    Updater.checkUpstreamOriginalRelease(applicationContext)
+                }
+            }
             val pendingUpdateVersion = latestVersionName?.takeIf {
                 BuildConfig.UPDATER_AVAILABLE && automaticUpdatePromptDue && updateSettings?.automaticChecksEnabled == true &&
                     it != presentedUpdateVersion && Updater.isUpdateAvailable(it, BuildConfig.VERSION_NAME)
@@ -894,11 +910,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val profileSnapshot by remember(applicationContext) {
+                AppProfiles.observe(applicationContext)
+            }.collectAsStateWithLifecycle()
+            val profileAccentColor =
+                remember(profileSnapshot.activeProfile.accentColorArgb) {
+                    profileSnapshot.activeProfile.accentColorArgb?.let { Color(it) }
+                }
+
             ArchiveTuneTheme(
                 darkTheme = useDarkTheme,
                 pureBlack = pureBlack,
-                themeColor = themeColor,
-                seedPalette = if (!enableDynamicTheme) customThemeSeedPalette else null,
+                themeColor = profileAccentColor ?: themeColor,
+                seedPalette = if (profileAccentColor == null && !enableDynamicTheme) customThemeSeedPalette else null,
                 disableAnimations = disableAnimations,
                 fontPreference = fontPreference,
                 customFontUri = customFontUri,
@@ -1049,12 +1073,51 @@ class MainActivity : ComponentActivity() {
                         remember(isTvDevice) {
                             if (isTvDevice) Screens.TvMainScreens else Screens.MainScreens
                         }
-                    val profileSnapshot by remember(applicationContext) {
-                        AppProfiles.observe(applicationContext)
-                    }.collectAsStateWithLifecycle()
                     var showProfileSwitcherSheet by remember { mutableStateOf(false) }
                     var showProfileSleepTimerSheet by remember { mutableStateOf(false) }
                     var profileSleepTimerValue by rememberSaveable { mutableFloatStateOf(30f) }
+                    var connectedFavoriteDevice by remember { mutableStateOf<FavoriteAudioDevice?>(null) }
+                    val favoriteAudioDevices by remember(applicationContext) {
+                        FavoriteAudioDevices.observe(applicationContext)
+                    }.collectAsStateWithLifecycle()
+                    val audioManagerForFavorites =
+                        remember(applicationContext) {
+                            applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                        }
+                    DisposableEffect(audioManagerForFavorites, favoriteAudioDevices) {
+                        if (audioManagerForFavorites == null || favoriteAudioDevices.isEmpty()) {
+                            return@DisposableEffect onDispose {}
+                        }
+                        var initialized = false
+                        var lastNotifiedId: String? = null
+                        var lastNotifiedAtMs = 0L
+                        val callback =
+                            object : AudioDeviceCallback() {
+                                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                                    if (!initialized) {
+                                        initialized = true
+                                        return
+                                    }
+                                    val match =
+                                        addedDevices
+                                            ?.firstNotNullOfOrNull { device ->
+                                                FavoriteAudioDevices.findMatchingFavorite(favoriteAudioDevices, device)
+                                            }
+                                    if (match != null) {
+                                        val now = android.os.SystemClock.elapsedRealtime()
+                                        if (match.id != lastNotifiedId || now - lastNotifiedAtMs > 10_000L) {
+                                            lastNotifiedId = match.id
+                                            lastNotifiedAtMs = now
+                                            connectedFavoriteDevice = match
+                                        }
+                                    }
+                                }
+                            }
+                        audioManagerForFavorites.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+                        onDispose {
+                            audioManagerForFavorites.unregisterAudioDeviceCallback(callback)
+                        }
+                    }
                     val (savedMiniPlayerAnchor, setSavedMiniPlayerAnchor) =
                         rememberPreference(
                             MiniPlayerLastAnchorKey,
@@ -2741,6 +2804,60 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
 
+                        upstreamNotice?.takeIf { pendingUpdateVersion == null && !whatsNewPending && !isAppUpdateScreen && canPresentStartupPrompt }?.let { notice ->
+                            AlertDialog(
+                                onDismissRequest = {
+                                    Updater.dismissUpstreamVersion(this@MainActivity, notice.version)
+                                    upstreamNotice = null
+                                },
+                                title = {
+                                    Text(text = stringResource(R.string.upstream_update_title, notice.version))
+                                },
+                                text = {
+                                    Text(text = stringResource(R.string.upstream_update_body))
+                                },
+                                confirmButton = {
+                                    TextButton(
+                                        onClick = {
+                                            Updater.dismissUpstreamVersion(this@MainActivity, notice.version)
+                                            upstreamNotice = null
+                                            runCatching {
+                                                startActivity(Intent(Intent.ACTION_VIEW, notice.htmlUrl.toUri()))
+                                            }
+                                        },
+                                    ) {
+                                        Text(text = stringResource(R.string.upstream_update_download))
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(
+                                        onClick = {
+                                            Updater.dismissUpstreamVersion(this@MainActivity, notice.version)
+                                            upstreamNotice = null
+                                        },
+                                    ) {
+                                        Text(text = stringResource(R.string.upstream_update_stay))
+                                    }
+                                },
+                            )
+                        }
+
+                        connectedFavoriteDevice?.let { favDevice ->
+                            FavoriteDeviceConnectedBanner(
+                                device = favDevice,
+                                onSwitch = {
+                                    connectedFavoriteDevice = null
+                                    SystemMediaControlResolver.openMediaOutputSwitcher(this@MainActivity)
+                                },
+                                onDismiss = { connectedFavoriteDevice = null },
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.TopCenter)
+                                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
+                                        .padding(top = 12.dp),
+                            )
+                        }
+
                         if (showProfileSwitcherSheet) {
                             ProfileSwitcherSheet(
                                 profiles = profileSnapshot.profiles,
@@ -2756,11 +2873,11 @@ class MainActivity : ComponentActivity() {
                                         ).show()
                                     AppProfiles.switchProfileAndRestart(this@MainActivity, profile.id)
                                 },
-                                onCreateProfile = { name, avatarUri, switchImmediately ->
+                                onCreateProfile = { name, avatarUri, accentColorArgb, switchImmediately ->
                                     coroutineScope.launch {
                                         val created =
                                             withContext(Dispatchers.IO) {
-                                                AppProfiles.createProfile(this@MainActivity, name, avatarUri)
+                                                AppProfiles.createProfile(this@MainActivity, name, avatarUri, accentColorArgb)
                                             }
                                         ProfileAvatarRevision.intValue += 1
                                         if (switchImmediately) {

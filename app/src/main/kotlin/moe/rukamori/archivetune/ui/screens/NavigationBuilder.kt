@@ -36,6 +36,7 @@ import moe.rukamori.archivetune.ui.screens.artist.ArtistScreen
 import moe.rukamori.archivetune.ui.screens.artist.ArtistSongsScreen
 import moe.rukamori.archivetune.ui.screens.library.LibraryScreen
 import moe.rukamori.archivetune.ui.screens.library.LocalSongScreen
+import moe.rukamori.archivetune.ui.screens.library.NotInterestedScreen
 import moe.rukamori.archivetune.ui.screens.musicrecognition.MusicRecognitionScreen
 import moe.rukamori.archivetune.ui.screens.musicrecognition.MusicRecognitionDetailsScreen
 import moe.rukamori.archivetune.ui.screens.playlist.AutoPlaylistScreen
@@ -126,6 +127,9 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("local_songs") {
         LocalSongScreen(navController)
+    }
+    composable("not_interested") {
+        NotInterestedScreen(navController)
     }
     composable(LocalSongSettingsRoute) { backStackEntry ->
         val localSongsEntry = remember(backStackEntry) { navController.getBackStackEntry("local_songs") }

@@ -76,6 +76,7 @@ import moe.rukamori.archivetune.constants.AodAccentStyleKey
 import moe.rukamori.archivetune.constants.AodAmbientIntensityKey
 import moe.rukamori.archivetune.constants.AodArtworkGlowKey
 import moe.rukamori.archivetune.constants.AodAutoDimmingKey
+import moe.rukamori.archivetune.constants.AodAutoLandscapeStandbyKey
 import moe.rukamori.archivetune.constants.AodAutoLockEnabledKey
 import moe.rukamori.archivetune.constants.AodAutoLockTimeoutKey
 import moe.rukamori.archivetune.constants.AodAutoStartScreenOffKey
@@ -161,6 +162,7 @@ private data class AodPreviewSettings(
 fun AodCustomizedScreen(navController: NavController) {
     val scrollBehavior = appBarScrollBehavior()
     val (aodModeEnabled, onAodModeEnabledChange) = rememberPreference(AodModeEnabledKey, defaultValue = false)
+    val (autoLandscapeStandby, onAutoLandscapeStandbyChange) = rememberPreference(AodAutoLandscapeStandbyKey, defaultValue = true)
     val (thumbnailShape, onThumbnailShapeChange) =
         rememberEnumPreference(
             AodThumbnailShapeKey,
@@ -351,6 +353,19 @@ fun AodCustomizedScreen(navController: NavController) {
                     icon = { Icon(painterResource(R.drawable.bedtime), null) },
                     checked = aodModeEnabled,
                     onCheckedChange = onAodModeEnabledChange,
+                )
+            }
+
+            item(
+                key = "aod_auto_landscape_standby",
+                contentType = "preference",
+            ) {
+                SwitchPreference(
+                    title = { Text(stringResource(R.string.aod_auto_landscape_standby)) },
+                    description = stringResource(R.string.aod_auto_landscape_standby_desc),
+                    icon = { Icon(painterResource(R.drawable.timer), null) },
+                    checked = autoLandscapeStandby,
+                    onCheckedChange = onAutoLandscapeStandbyChange,
                 )
             }
 

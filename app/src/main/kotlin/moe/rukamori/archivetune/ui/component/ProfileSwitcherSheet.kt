@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,6 +84,7 @@ import coil3.request.ImageRequest
 import kotlinx.coroutines.launch
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.profiles.AppProfile
+import moe.rukamori.archivetune.profiles.PROFILE_ACCENT_PRESETS
 import java.io.File
 
 internal val ProfileAvatarRevision = mutableIntStateOf(0)
@@ -117,12 +119,28 @@ fun ProfileAvatar(
         remember(profile.name) {
             profile.name.trim().firstOrNull()?.uppercaseChar()?.toString().orEmpty()
         }
+    val resolvedBorderColor =
+        if (borderColor != Color.Unspecified) {
+            borderColor
+        } else if (profile.accentColorArgb != null) {
+            Color(profile.accentColorArgb)
+        } else {
+            Color.Unspecified
+        }
+    val resolvedBorderWidth =
+        if (borderWidth > 0.dp) {
+            borderWidth
+        } else if (resolvedBorderColor != Color.Unspecified && profile.accentColorArgb != null) {
+            2.dp
+        } else {
+            0.dp
+        }
     val borderedModifier =
-        if (borderWidth > 0.dp && borderColor != Color.Unspecified) {
+        if (resolvedBorderWidth > 0.dp && resolvedBorderColor != Color.Unspecified) {
             modifier
                 .size(size)
                 .clip(CircleShape)
-                .border(borderWidth, borderColor, CircleShape)
+                .border(resolvedBorderWidth, resolvedBorderColor, CircleShape)
                 .background(containerColor)
         } else {
             modifier
@@ -176,7 +194,7 @@ fun ProfileSwitcherSheet(
     sleepTimerActive: Boolean,
     onDismiss: () -> Unit,
     onSelectProfile: (AppProfile) -> Unit,
-    onCreateProfile: (name: String, avatarUri: Uri?, switchImmediately: Boolean) -> Unit,
+    onCreateProfile: (name: String, avatarUri: Uri?, accentColorArgb: Long?, switchImmediately: Boolean) -> Unit,
     onOpenSleepTimer: () -> Unit,
     onStopSleepTimer: (() -> Unit)? = null,
     onManageProfiles: () -> Unit,
@@ -498,23 +516,87 @@ fun ProfileSwitcherSheet(
     if (showCreateDialog) {
         CreateProfileDialog(
             onDismiss = { showCreateDialog = false },
-            onCreate = { name, avatarUri, switchImmediately ->
+            onCreate = { name, avatarUri, accentColorArgb, switchImmediately ->
                 showCreateDialog = false
-                hideSheet { onCreateProfile(name, avatarUri, switchImmediately) }
+                hideSheet { onCreateProfile(name, avatarUri, accentColorArgb, switchImmediately) }
             },
         )
     }
 }
 
 @Composable
+internal fun ProfileAccentColorPicker(
+    selectedColorArgb: Long?,
+    onSelect: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+    ) {
+        val isDefault = selectedColorArgb == null
+        Surface(
+            onClick = { onSelect(null) },
+            shape = CircleShape,
+            color = if (isDefault) colors.primaryContainer else colors.surfaceContainerHigh,
+            modifier =
+                Modifier
+                    .heightIn(min = 32.dp)
+                    .then(
+                        if (isDefault) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier,
+                    ),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.profile_accent_default),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isDefault) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        PROFILE_ACCENT_PRESETS.forEach { argb ->
+            val selected = selectedColorArgb == argb
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(argb))
+                        .then(
+                            if (selected) Modifier.border(2.5.dp, colors.onSurface, CircleShape) else Modifier,
+                        )
+                        .clickable(role = Role.RadioButton) { onSelect(argb) },
+            ) {
+                if (selected) {
+                    Icon(
+                        painter = painterResource(R.drawable.check),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun CreateProfileDialog(
     onDismiss: () -> Unit,
-    onCreate: (name: String, avatarUri: Uri?, switchImmediately: Boolean) -> Unit,
+    onCreate: (name: String, avatarUri: Uri?, accentColorArgb: Long?, switchImmediately: Boolean) -> Unit,
     defaultSwitchImmediately: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     var name by rememberSaveable { mutableStateOf("") }
     var selectedAvatarUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedAccentArgb by rememberSaveable { mutableStateOf<Long?>(null) }
     var switchImmediately by rememberSaveable { mutableStateOf(defaultSwitchImmediately) }
     var showError by rememberSaveable { mutableStateOf(false) }
 
@@ -607,6 +689,22 @@ fun CreateProfileDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.profile_accent_color),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                    ProfileAccentColorPicker(
+                        selectedColorArgb = selectedAccentArgb,
+                        onSelect = { selectedAccentArgb = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier =
@@ -636,7 +734,7 @@ fun CreateProfileDialog(
                     if (trimmed.isEmpty()) {
                         showError = true
                     } else {
-                        onCreate(trimmed, previewUri, switchImmediately)
+                        onCreate(trimmed, previewUri, selectedAccentArgb, switchImmediately)
                     }
                 },
             ) {

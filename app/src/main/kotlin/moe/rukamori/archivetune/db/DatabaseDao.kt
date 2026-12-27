@@ -1817,6 +1817,9 @@ interface DatabaseDao {
     @Query("SELECT id FROM artist WHERE blockedAt IS NOT NULL")
     suspend fun getBlockedArtistIds(): List<String>
 
+    @Query("SELECT * FROM artist WHERE blockedAt IS NOT NULL ORDER BY name ASC")
+    fun blockedArtists(): Flow<List<ArtistEntity>>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insert(song: SongEntity): Long
 

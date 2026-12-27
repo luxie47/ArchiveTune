@@ -62,6 +62,7 @@ import moe.rukamori.archivetune.playback.ExoDownloadService
 import moe.rukamori.archivetune.playback.queues.ListQueue
 import moe.rukamori.archivetune.playback.queues.YouTubeQueue
 import moe.rukamori.archivetune.profiles.AppProfiles
+import moe.rukamori.archivetune.profiles.BlockedSong
 import moe.rukamori.archivetune.ui.component.ListDialog
 import moe.rukamori.archivetune.ui.component.LocalBottomSheetPageState
 import moe.rukamori.archivetune.ui.component.MenuAction
@@ -227,6 +228,10 @@ fun YouTubeSongMenu(
     val bottomSheetPageState = LocalBottomSheetPageState.current
     val stopAfterCurrent by playerConnection.stopAfterCurrent.collectAsState()
     val currentMediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val blockedSongs by remember(context) {
+        AppProfiles.observeBlockedSongs(context.applicationContext)
+    }.collectAsState(initial = emptyList())
+    val isSongNotInterested = remember(blockedSongs, song.id) { blockedSongs.any { it.id == song.id } }
     val isCurrentSongPlaying = currentMediaMetadata?.id == song.id
     val isStopAfterThisSong = isCurrentSongPlaying && stopAfterCurrent
     val songThumbnails = remember(song.thumbnail) { listOf(song.thumbnail) }
@@ -392,6 +397,40 @@ fun YouTubeSongMenu(
                         playerConnection.playQueue(ListQueue(items = listOf(song.toMediaItem())))
                         playerConnection.setStopAfterCurrent(true)
                         Toast.makeText(context, R.string.stop_after_current_set, Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+            action(
+                title =
+                    stringResource(
+                        if (isSongNotInterested) R.string.remove_from_not_interested else R.string.not_interested,
+                    ),
+                icon = R.drawable.block,
+                tone = if (isSongNotInterested) MenuRowTone.Active else MenuRowTone.Destructive,
+                onClick = {
+                    onDismiss()
+                    if (isSongNotInterested) {
+                        AppProfiles.unblockSong(context, song.id)
+                        Toast.makeText(context, R.string.not_interested_removed, Toast.LENGTH_SHORT).show()
+                    } else {
+                        AppProfiles.blockSong(
+                            context = context,
+                            song =
+                                BlockedSong(
+                                    id = song.id,
+                                    title = song.title,
+                                    artist = song.artists.joinToString(", ") { it.name },
+                                    thumbnailUrl = song.thumbnail,
+                                ),
+                        )
+                        Toast.makeText(context, R.string.not_interested_added, Toast.LENGTH_SHORT).show()
+                        if (isCurrentSongPlaying) {
+                            if (playerConnection.player.hasNextMediaItem()) {
+                                playerConnection.seekToNext()
+                            } else {
+                                playerConnection.player.pause()
+                            }
+                        }
                     }
                 },
             )

@@ -38,6 +38,18 @@ import kotlin.system.exitProcess
 const val DEFAULT_PROFILE_ID = "default"
 const val DEFAULT_PROFILE_NAME = "Profile 1"
 
+val PROFILE_ACCENT_PRESETS: List<Long> =
+    listOf(
+        0xFFED5564L, // Rose
+        0xFF3B82F6L, // Ocean
+        0xFF10B981L, // Emerald
+        0xFF8B5CF6L, // Violet
+        0xFFF59E0BL, // Amber
+        0xFF14B8A6L, // Teal
+        0xFFF97316L, // Coral
+        0xFF6366F1L, // Indigo
+    )
+
 @Immutable
 @Serializable
 data class AppProfile(
@@ -45,6 +57,17 @@ data class AppProfile(
     val name: String,
     val avatarPath: String? = null,
     val createdAt: Long = 0L,
+    val accentColorArgb: Long? = null,
+)
+
+@Immutable
+@Serializable
+data class BlockedSong(
+    val id: String,
+    val title: String,
+    val artist: String = "",
+    val thumbnailUrl: String? = null,
+    val blockedAt: Long = 0L,
 )
 
 @Immutable
@@ -60,6 +83,7 @@ object AppProfiles {
     private const val PREFS_NAME = "app_profiles_prefs"
     private const val KEY_ACTIVE_PROFILE_ID = "activeProfileId"
     private const val KEY_PROFILES_JSON = "profilesJson"
+    private const val KEY_BLOCKED_SONGS_PREFIX = "blockedSongsJson_"
     private const val AVATAR_DIR_NAME = "profiles"
     private const val DEFAULT_DB_NAME = "song.db"
     private const val DEFAULT_QUEUE_FILE_NAME = "persistent_queue.data"
@@ -86,6 +110,9 @@ object AppProfiles {
 
     @Volatile
     private var processProfileId: String? = null
+
+    private val blockedSongsFlows = mutableMapOf<String, MutableStateFlow<List<BlockedSong>>>()
+    private val blockedSongIdsCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
 
     fun defaultProfile(): AppProfile =
         AppProfile(
@@ -275,6 +302,7 @@ object AppProfiles {
         context: Context,
         name: String,
         avatarUri: Uri? = null,
+        accentColorArgb: Long? = null,
     ): AppProfile {
         val ctx = appContext(context)
         val id = generateProfileId()
@@ -289,10 +317,30 @@ object AppProfiles {
                     name = trimmedName,
                     avatarPath = avatarPath,
                     createdAt = System.currentTimeMillis(),
+                    accentColorArgb = accentColorArgb,
                 )
             val updatedProfiles = current.profiles + created
             persistLocked(prefs, updatedProfiles, current.activeProfileId)
             created
+        }
+    }
+
+    fun updateProfileAccent(
+        context: Context,
+        profileId: String,
+        accentColorArgb: Long?,
+    ): List<AppProfile> {
+        val ctx = appContext(context)
+        return synchronized(lock) {
+            val prefs = prefs(ctx)
+            val current = readSnapshotLocked(prefs)
+            val updated =
+                current.profiles.map { profile ->
+                    if (profile.id == profileId) profile.copy(accentColorArgb = accentColorArgb) else profile
+                }
+            if (updated == current.profiles) return@synchronized current.profiles
+            persistLocked(prefs, updated, current.activeProfileId)
+            updated
         }
     }
 
@@ -395,6 +443,12 @@ object AppProfiles {
                 deleteIfInsideDirectory(dir, File(path))
             }
         }
+        synchronized(lock) {
+            val safeId = sanitizeProfileId(removedProfile.id)
+            prefs(ctx).edit().remove(blockedSongsPrefKey(safeId)).apply()
+            blockedSongIdsCache.remove(safeId)
+            blockedSongsFlows.remove(safeId)
+        }
         return true
     }
 
@@ -471,6 +525,98 @@ object AppProfiles {
 
     fun markProcessProfileId(profileId: String) {
         processProfileId = sanitizeProfileId(profileId)
+    }
+
+    fun observeBlockedSongs(
+        context: Context,
+        profileId: String = getActiveProfileId(context),
+    ): StateFlow<List<BlockedSong>> {
+        val safeId = sanitizeProfileId(profileId)
+        return synchronized(lock) {
+            blockedSongsFlows.getOrPut(safeId) {
+                val list = readBlockedSongsLocked(prefs(context), safeId)
+                blockedSongIdsCache[safeId] = list.mapTo(HashSet(list.size)) { it.id }
+                MutableStateFlow(list)
+            }.asStateFlow()
+        }
+    }
+
+    fun getBlockedSongs(
+        context: Context,
+        profileId: String = getActiveProfileId(context),
+    ): List<BlockedSong> = observeBlockedSongs(context, profileId).value
+
+    fun getBlockedSongIds(
+        context: Context,
+        profileId: String = getActiveProfileId(context),
+    ): Set<String> {
+        val safeId = sanitizeProfileId(profileId)
+        blockedSongIdsCache[safeId]?.let { return it }
+        return observeBlockedSongs(context, safeId).value.mapTo(HashSet()) { it.id }.also {
+            blockedSongIdsCache[safeId] = it
+        }
+    }
+
+    fun blockSong(
+        context: Context,
+        song: BlockedSong,
+        profileId: String = getActiveProfileId(context),
+    ) {
+        if (song.id.isBlank()) return
+        val safeId = sanitizeProfileId(profileId)
+        val ctx = appContext(context)
+        synchronized(lock) {
+            val prefs = prefs(ctx)
+            val current = readBlockedSongsLocked(prefs, safeId)
+            val entry = song.copy(blockedAt = if (song.blockedAt > 0L) song.blockedAt else System.currentTimeMillis())
+            val updated = listOf(entry) + current.filterNot { it.id == song.id }
+            persistBlockedSongsLocked(prefs, safeId, updated)
+        }
+    }
+
+    fun unblockSong(
+        context: Context,
+        songId: String,
+        profileId: String = getActiveProfileId(context),
+    ) {
+        if (songId.isBlank()) return
+        val safeId = sanitizeProfileId(profileId)
+        val ctx = appContext(context)
+        synchronized(lock) {
+            val prefs = prefs(ctx)
+            val current = readBlockedSongsLocked(prefs, safeId)
+            val updated = current.filterNot { it.id == songId }
+            if (updated.size == current.size) return@synchronized
+            persistBlockedSongsLocked(prefs, safeId, updated)
+        }
+    }
+
+    private fun blockedSongsPrefKey(safeProfileId: String): String = "$KEY_BLOCKED_SONGS_PREFIX$safeProfileId"
+
+    private fun readBlockedSongsLocked(
+        prefs: SharedPreferences,
+        safeProfileId: String,
+    ): List<BlockedSong> {
+        val raw = prefs.getString(blockedSongsPrefKey(safeProfileId), null)
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<BlockedSong>>(raw) }
+            .getOrNull()
+            .orEmpty()
+            .filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+    }
+
+    private fun persistBlockedSongsLocked(
+        prefs: SharedPreferences,
+        safeProfileId: String,
+        songs: List<BlockedSong>,
+    ) {
+        prefs
+            .edit()
+            .putString(blockedSongsPrefKey(safeProfileId), json.encodeToString(songs))
+            .apply()
+        blockedSongIdsCache[safeProfileId] = songs.mapTo(HashSet(songs.size)) { it.id }
+        blockedSongsFlows[safeProfileId]?.value = songs
     }
 
     fun restoreSnapshot(
