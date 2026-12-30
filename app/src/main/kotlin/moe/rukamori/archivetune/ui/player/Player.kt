@@ -34,6 +34,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -61,6 +62,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -80,6 +82,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -103,7 +106,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
@@ -115,13 +117,18 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -137,7 +144,6 @@ import androidx.media3.common.Player.STATE_READY
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.palette.graphics.Palette
 import coil3.compose.AsyncImage
 import coil3.imageLoader
@@ -151,6 +157,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
@@ -194,12 +201,16 @@ import moe.rukamori.archivetune.constants.ThumbnailCornerRadiusKey
 import moe.rukamori.archivetune.extensions.metadata
 import moe.rukamori.archivetune.extensions.togglePlayPause
 import moe.rukamori.archivetune.models.MediaMetadata
+import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.ui.back.BackOwnershipPolicy
 import moe.rukamori.archivetune.ui.component.BottomSheet
 import moe.rukamori.archivetune.ui.component.BottomSheetState
 import moe.rukamori.archivetune.ui.component.LocalBottomSheetPageState
 import moe.rukamori.archivetune.ui.component.LocalMenuState
 import moe.rukamori.archivetune.ui.component.EXPANDED_ANCHOR
+import moe.rukamori.archivetune.ui.component.ProfileAvatar
+import moe.rukamori.archivetune.ui.component.ProfileAvatarRevision
+import moe.rukamori.archivetune.ui.component.ProfileSwitcherSheet
 import moe.rukamori.archivetune.ui.menu.AddToPlaylistDialog
 import moe.rukamori.archivetune.ui.menu.PlayerMenu
 import moe.rukamori.archivetune.ui.player.immersive.ImmersivePlayerEvent
@@ -463,6 +474,30 @@ fun BottomSheetPlayer(
     val (autoLandscapeStandby) = rememberPreference(AodAutoLandscapeStandbyKey, defaultValue = true)
     val activeAudioDevice by playerConnection.service.activeAudioDevice.collectAsStateWithLifecycle()
     var showAudioOutputSheet by remember { mutableStateOf(false) }
+    val profileSnapshot by remember(context) {
+        AppProfiles.observe(context.applicationContext)
+    }.collectAsStateWithLifecycle()
+    var showProfileSwitcherSheet by remember { mutableStateOf(false) }
+    val profileCoroutineScope = rememberCoroutineScope()
+    val playerHaptic = LocalHapticFeedback.current
+    val onProfileClick: () -> Unit = {
+        showProfileSwitcherSheet = true
+    }
+    val onProfileDoubleClick: () -> Unit = {
+        if (profileSnapshot.profiles.size <= 1) {
+            Toast.makeText(context, R.string.no_other_profiles, Toast.LENGTH_SHORT).show()
+        } else {
+            val next = AppProfiles.nextProfile(profileSnapshot.profiles, profileSnapshot.activeProfileId)
+            playerHaptic.performHapticFeedback(HapticFeedbackType.Confirm)
+            Toast
+                .makeText(
+                    context,
+                    context.getString(R.string.profile_switched_to, next.name),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            AppProfiles.switchProfileAndRestart(context, next.id)
+        }
+    }
     var dismissedLandscapeStandby by remember { mutableStateOf(false) }
     val audioManagerForOutput = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     DisposableEffect(audioManagerForOutput, playerConnection) {
@@ -1389,6 +1424,7 @@ fun BottomSheetPlayer(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isLandscape = maxWidth > maxHeight
             val isPortrait = !isLandscape
+            val outerMaxHeight = maxHeight
 
             val dynamicQueuePeekHeight =
                 if (playerDesignStyle == PlayerDesignStyle.V5 || playerDesignStyle == PlayerDesignStyle.V11) {
@@ -1446,6 +1482,36 @@ fun BottomSheetPlayer(
                                 onClick = { showAudioOutputSheet = true },
                             )
                         },
+                        profileAvatarButton =
+                            if (landscape) {
+                                {
+                                    val profile = profileSnapshot.activeProfile
+                                    val profileDesc = stringResource(R.string.profile_button_desc, profile.name)
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier =
+                                            Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .combinedClickable(
+                                                    role = Role.Button,
+                                                    onClick = onProfileClick,
+                                                    onDoubleClick = onProfileDoubleClick,
+                                                ).semantics { contentDescription = profileDesc },
+                                    ) {
+                                        ProfileAvatar(
+                                            profile = profile,
+                                            size = 28.dp,
+                                            containerColor = v11Palette.onField.copy(alpha = 0.14f),
+                                            contentColor = v11Palette.onField,
+                                            borderColor = v11Palette.onField.copy(alpha = 0.28f),
+                                            borderWidth = 1.dp,
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                         landscape = landscape,
                         modifier =
                             Modifier
@@ -2068,31 +2134,102 @@ fun BottomSheetPlayer(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
 
-            if (
+            val showPlayerOverlays =
                 state.isExpanded &&
-                !aodModeEnabled &&
-                !showLandscapeStandby &&
-                !isLyricsScreenVisible &&
-                !queueVisible &&
-                playerDesignStyle != PlayerDesignStyle.V11 &&
-                mediaMetadata != null
-            ) {
-                val pillContainerColor =
-                    if (TextBackgroundColor.luminance() > 0.5f) {
-                        Color.Black.copy(alpha = 0.34f)
-                    } else {
-                        Color.White.copy(alpha = 0.78f)
-                    }
+                    !aodModeEnabled &&
+                    !showLandscapeStandby &&
+                    !isLyricsScreenVisible &&
+                    !queueVisible &&
+                    mediaMetadata != null
+            val overlayContainerColor =
+                if (playerDesignStyle == PlayerDesignStyle.V11) {
+                    v11Palette.onField.copy(alpha = 0.14f)
+                } else if (TextBackgroundColor.luminance() > 0.5f) {
+                    Color.Black.copy(alpha = 0.34f)
+                } else {
+                    Color.White.copy(alpha = 0.78f)
+                }
+            val overlayContentColor =
+                if (playerDesignStyle == PlayerDesignStyle.V11) {
+                    v11Palette.onField
+                } else {
+                    TextBackgroundColor
+                }
+
+            if (showPlayerOverlays && playerDesignStyle != PlayerDesignStyle.V11) {
                 PlayerAudioOutputPill(
                     device = activeAudioDevice,
                     contentColor = TextBackgroundColor,
-                    containerColor = pillContainerColor,
+                    containerColor = overlayContainerColor,
                     onClick = { showAudioOutputSheet = true },
                     modifier =
                         Modifier
-                            .align(Alignment.TopCenter)
-                            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
-                            .padding(top = 8.dp),
+                            .align(Alignment.TopEnd)
+                            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                            .padding(top = 8.dp, end = 16.dp),
+                )
+            }
+
+            if (showPlayerOverlays && isLandscapeWindow && playerDesignStyle != PlayerDesignStyle.V11) {
+                val profile = profileSnapshot.activeProfile
+                val profileDesc = stringResource(R.string.profile_button_desc, profile.name)
+                val profileTopPadding =
+                    if (playerDesignStyle == PlayerDesignStyle.V9 || playerDesignStyle == PlayerDesignStyle.V10) {
+                        72.dp
+                    } else {
+                        8.dp
+                    }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Start))
+                            .padding(top = profileTopPadding, start = 16.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(overlayContainerColor)
+                            .combinedClickable(
+                                role = Role.Button,
+                                onClick = onProfileClick,
+                                onDoubleClick = onProfileDoubleClick,
+                            ).semantics { contentDescription = profileDesc },
+                ) {
+                    ProfileAvatar(
+                        profile = profile,
+                        size = 30.dp,
+                        containerColor = TextBackgroundColor.copy(alpha = 0.14f),
+                        contentColor = TextBackgroundColor,
+                        borderColor = TextBackgroundColor.copy(alpha = 0.32f),
+                        borderWidth = 1.dp,
+                    )
+                }
+            }
+
+            val volumeTrackHeight =
+                if (isLandscape) {
+                    (outerMaxHeight - queueCollapsedHeight - 160.dp).coerceIn(64.dp, 120.dp)
+                } else {
+                    (outerMaxHeight - queueCollapsedHeight - 360.dp).coerceIn(96.dp, 152.dp)
+                }
+            AnimatedVisibility(
+                visible = showPlayerOverlays,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(180)),
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.End))
+                        .padding(
+                            end = 10.dp,
+                            bottom = queueCollapsedHeight * 0.5f,
+                        ),
+            ) {
+                PlayerVolumeRail(
+                    controller = deviceMusicVolumeController,
+                    contentColor = overlayContentColor,
+                    containerColor = overlayContainerColor,
+                    trackHeight = volumeTrackHeight,
                 )
             }
         }
@@ -2101,6 +2238,55 @@ fun BottomSheetPlayer(
             AudioOutputBottomSheet(
                 activeDevice = activeAudioDevice,
                 onDismiss = { showAudioOutputSheet = false },
+            )
+        }
+
+        if (showProfileSwitcherSheet) {
+            ProfileSwitcherSheet(
+                profiles = profileSnapshot.profiles,
+                activeProfileId = profileSnapshot.activeProfileId,
+                sleepTimerActive = sleepTimerEnabled,
+                onDismiss = { showProfileSwitcherSheet = false },
+                onSelectProfile = { profile ->
+                    Toast
+                        .makeText(
+                            context,
+                            context.getString(R.string.profile_switched_to, profile.name),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    AppProfiles.switchProfileAndRestart(context, profile.id)
+                },
+                onCreateProfile = { name, avatarUri, accentColorArgb, switchImmediately ->
+                    profileCoroutineScope.launch {
+                        val created =
+                            withContext(Dispatchers.IO) {
+                                AppProfiles.createProfile(context, name, avatarUri, accentColorArgb)
+                            }
+                        ProfileAvatarRevision.intValue += 1
+                        if (switchImmediately) {
+                            Toast
+                                .makeText(
+                                    context,
+                                    context.getString(R.string.profile_switched_to, created.name),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            AppProfiles.switchProfileAndRestart(context, created.id)
+                        } else {
+                            Toast
+                                .makeText(
+                                    context,
+                                    context.getString(R.string.profile_created, created.name),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                        }
+                    }
+                },
+                onOpenSleepTimer = { showSleepTimerSheet = true },
+                onStopSleepTimer = { playerConnection.service.sleepTimer.clear() },
+                onManageProfiles = {
+                    state.collapseSoft()
+                    navController.navigate("settings/profiles")
+                },
             )
         }
 
@@ -2154,6 +2340,9 @@ fun BottomSheetPlayer(
                     }
                 },
                 lyricsText = currentLyricsEntity?.lyrics,
+                activeProfile = profileSnapshot.activeProfile,
+                onProfileClick = onProfileClick,
+                onProfileDoubleClick = onProfileDoubleClick,
             )
         }
     }

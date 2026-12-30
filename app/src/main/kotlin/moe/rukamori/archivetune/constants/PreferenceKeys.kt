@@ -114,6 +114,7 @@ val AodTouchLockEnabledKey = booleanKey("aodTouchLockEnabled")
 val AodUnlockMethodKey = stringKey("aodUnlockMethod")
 val AodShowClockKey = booleanKey("aodShowClock")
 val AodClockStyleKey = stringKey("aodClockStyle")
+val AodShowCalendarKey = booleanKey("aodShowCalendar")
 val AodShowBatteryKey = booleanKey("aodShowBattery")
 val AodPixelShiftEnabledKey = booleanKey("aodPixelShiftEnabled")
 val AodShowLyricTickerKey = booleanKey("aodShowLyricTicker")
@@ -207,6 +208,12 @@ enum class AodClockStyle {
     MINIMAL,
     ELEGANT_THIN,
     PIXEL_STACKED,
+    FLIP_CLOCK,
+    BOLD_RADIAL_ANALOG,
+    COOKIE_ANALOG_CALENDAR,
+    MINIMAL_TICK_ROMAN,
+    HOMEPOD_AMBIENT_RING,
+    DESK_CALENDAR_FLIP,
 }
 
 enum class SliderStyle {

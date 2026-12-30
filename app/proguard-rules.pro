@@ -122,6 +122,7 @@
 -keep class moe.rukamori.archivetune.profiles.BlockedSong { *; }
 -keep class moe.rukamori.archivetune.playback.FavoriteAudioDevice { *; }
 -keep class moe.rukamori.archivetune.backup.ProfilesBackupPayload { *; }
+-keep class moe.rukamori.archivetune.backup.SingleProfileBackupPayload { *; }
 
 ## Media3 Protection Rules
 # Protect Guava from conflicts with system versions

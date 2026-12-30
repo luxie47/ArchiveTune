@@ -28,6 +28,7 @@ import moe.rukamori.archivetune.innertube.models.YTItem
 import moe.rukamori.archivetune.innertube.pages.HomePage
 import java.util.Locale
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 class ObserveHomePresentationPreferencesUseCase
     @Inject
@@ -217,11 +218,13 @@ class LoadPersonalizedQuickPicksUseCase
             limit: Int = DEFAULT_RESULT_LIMIT,
             skippedSongCounts: Map<String, Int> = emptyMap(),
             blockedSongIds: Set<String> = emptySet(),
+            signals: RecommendationSignals = RecommendationSignals(),
+            discoveryBias: Float = DEFAULT_DISCOVERY_BIAS,
         ): Result<List<SongItem>> =
             runCatching {
                 if (limit <= 0) return@runCatching emptyList()
 
-                val seeds = repository.loadQuickPickSeeds(SEED_LIMIT)
+                val seeds = repository.loadQuickPickSeeds(SEED_LIMIT, signals.timeBucketSongIds)
                 if (seeds.isEmpty()) return@runCatching emptyList()
 
                 val relatedResults =
@@ -266,11 +269,18 @@ class LoadPersonalizedQuickPicksUseCase
                             val candidate =
                                 candidates.getOrPut(song.id) {
                                     val skipCount = skippedSongCounts[song.id]?.coerceAtLeast(0) ?: 0
+                                    val completedCount = signals.completedSongCounts[song.id]?.coerceAtLeast(0) ?: 0
+                                    val likedBoost = if (song.id in signals.likedSongIds) LIKED_BOOST_SCORE else 0
+                                    val completionBoost =
+                                        minOf(completedCount, MAX_COMPLETION_BOOST_COUNT) * COMPLETION_BOOST_WEIGHT
+                                    val timeBucketBoost =
+                                        if (song.id in signals.timeBucketSongIds) TIME_BUCKET_BOOST_SCORE else 0
                                     QuickPickCandidate(
                                         song = song,
                                         firstSeenIndex = candidates.size,
                                         isInLibrary = song.id in librarySongIds,
                                         skipPenalty = minOf(skipCount, MAX_SKIP_PENALTY_COUNT) * SKIP_PENALTY_WEIGHT,
+                                        signalBoost = likedBoost + completionBoost + timeBucketBoost,
                                     )
                                 }
                             candidate.sourceCount += 1
@@ -287,21 +297,44 @@ class LoadPersonalizedQuickPicksUseCase
                                 .thenBy { candidate -> candidate.firstSeenIndex },
                         )
 
+                val normalizedBias =
+                    if (discoveryBias.isNaN()) DEFAULT_DISCOVERY_BIAS else discoveryBias.coerceIn(0f, 1f)
+                val discoveryTarget = (limit * normalizedBias).roundToInt().coerceIn(0, limit)
+                val libraryTarget = limit - discoveryTarget
+
                 val discoverySongs =
                     rankedCandidates
                         .filterNot { candidate -> candidate.isInLibrary }
                         .map { candidate -> candidate.song }
                         .rotated(excludedSongIds, limit)
-                if (discoverySongs.size >= limit) {
-                    return@runCatching discoverySongs.take(limit)
-                }
-
                 val librarySongs =
                     rankedCandidates
                         .filter { candidate -> candidate.isInLibrary }
                         .map { candidate -> candidate.song }
                         .rotated(excludedSongIds, limit)
-                (discoverySongs + librarySongs).take(limit)
+
+                val selected = ArrayList<SongItem>(limit)
+                val selectedIds = HashSet<String>(limit)
+
+                fun appendUpTo(
+                    source: List<SongItem>,
+                    maxToAdd: Int,
+                ) {
+                    var added = 0
+                    for (song in source) {
+                        if (selected.size >= limit || added >= maxToAdd) break
+                        if (selectedIds.add(song.id)) {
+                            selected.add(song)
+                            added += 1
+                        }
+                    }
+                }
+
+                appendUpTo(discoverySongs, discoveryTarget)
+                appendUpTo(librarySongs, libraryTarget)
+                appendUpTo(discoverySongs, limit)
+                appendUpTo(librarySongs, limit)
+                selected
             }
 
         private fun List<SongItem>.rotated(
@@ -319,11 +352,12 @@ class LoadPersonalizedQuickPicksUseCase
             val firstSeenIndex: Int,
             val isInLibrary: Boolean,
             val skipPenalty: Int,
+            val signalBoost: Int,
             var sourceCount: Int = 0,
             var score: Int = 0,
         ) {
             val effectiveScore: Int
-                get() = score - skipPenalty
+                get() = score + signalBoost - skipPenalty
         }
 
         private companion object {
@@ -333,6 +367,11 @@ class LoadPersonalizedQuickPicksUseCase
             const val ROTATION_POOL_MULTIPLIER = 3
             const val SEED_WEIGHT = 100
             const val ARTIST_AFFINITY_SCORE = 80
+            const val LIKED_BOOST_SCORE = 120
+            const val COMPLETION_BOOST_WEIGHT = 35
+            const val MAX_COMPLETION_BOOST_COUNT = 5
+            const val TIME_BUCKET_BOOST_SCORE = 40
+            const val DEFAULT_DISCOVERY_BIAS = 0.5f
             const val SKIP_PENALTY_WEIGHT = 45
             const val MAX_SKIP_PENALTY_COUNT = 5
         }

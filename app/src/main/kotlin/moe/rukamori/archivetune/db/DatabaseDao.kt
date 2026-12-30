@@ -77,6 +77,13 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.Locale
 
+data class EventDurationRow(
+    val songId: String,
+    val timestamp: LocalDateTime,
+    val playTime: Long,
+    val duration: Int,
+)
+
 @Dao
 interface DatabaseDao {
     @Transaction
@@ -89,6 +96,9 @@ interface DatabaseDao {
 
     @Query("SELECT id FROM song WHERE inLibrary IS NOT NULL")
     suspend fun librarySongIds(): List<String>
+
+    @Query("SELECT id FROM song WHERE liked")
+    suspend fun likedSongIds(): List<String>
 
     @Transaction
     @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY inLibrary")
@@ -1516,6 +1526,24 @@ interface DatabaseDao {
         limit: Int,
         offset: Int,
     ): List<EventWithSong>
+
+    @Query(
+        """
+        SELECT event.songId AS songId,
+               event.timestamp AS timestamp,
+               event.playTime AS playTime,
+               song.duration AS duration
+        FROM event
+        INNER JOIN song ON song.id = event.songId
+        WHERE song.isPodcast = 0 AND event.timestamp >= :fromTimeStamp
+        ORDER BY event.timestamp DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun recentEventsWithDuration(
+        fromTimeStamp: Long,
+        limit: Int,
+    ): List<EventDurationRow>
 
     @Transaction
     @Query(

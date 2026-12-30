@@ -757,6 +757,12 @@ private fun AboutSuccessContent(
             }
         }
 
+        item(key = AboutSection.LITE_FORK.name, contentType = "about_lite_fork") {
+            AboutContentContainer(modifier = Modifier.aboutEntrance(entrance[AboutSection.LITE_FORK.ordinal])) {
+                AboutLiteSection(onOpenUri = onOpenUri)
+            }
+        }
+
         item(key = AboutSection.LINKS.name, contentType = "about_links") {
             AboutContentContainer(modifier = Modifier.aboutEntrance(entrance[AboutSection.LINKS.ordinal])) {
                 AboutLinksSection(
@@ -1957,6 +1963,7 @@ private fun AboutLeadingIcon(
 
 private enum class AboutSection {
     HERO,
+    LITE_FORK,
     LINKS,
     PROJECT,
     LEAD_DEVELOPER,

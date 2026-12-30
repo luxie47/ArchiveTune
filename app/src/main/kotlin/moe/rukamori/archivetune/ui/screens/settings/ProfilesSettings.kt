@@ -51,12 +51,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,11 +77,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.R
+import moe.rukamori.archivetune.backup.BackupArchiveEntryPoint
 import moe.rukamori.archivetune.profiles.AppProfile
 import moe.rukamori.archivetune.profiles.AppProfiles
 import moe.rukamori.archivetune.ui.component.CreateProfileDialog
@@ -89,6 +94,7 @@ import moe.rukamori.archivetune.ui.component.ProfileAvatar
 import moe.rukamori.archivetune.ui.component.ProfileAvatarRevision
 import moe.rukamori.archivetune.ui.utils.appBarScrollBehavior
 import moe.rukamori.archivetune.ui.utils.backToMain
+import moe.rukamori.archivetune.utils.reportException
 
 @Composable
 fun ProfilesSettings(navController: NavController) {
@@ -96,11 +102,84 @@ fun ProfilesSettings(navController: NavController) {
     val scope = rememberCoroutineScope()
     val scrollBehavior = appBarScrollBehavior()
     val snapshot by remember(context) { AppProfiles.observe(context.applicationContext) }.collectAsStateWithLifecycle()
+    val backupArchiveRepository =
+        remember(context) {
+            EntryPointAccessors
+                .fromApplication(
+                    context.applicationContext,
+                    BackupArchiveEntryPoint::class.java,
+                ).backupArchiveRepository()
+        }
 
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<AppProfile?>(null) }
     var deleteTarget by remember { mutableStateOf<AppProfile?>(null) }
     var avatarTargetProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportTargetProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isBackupBusy by rememberSaveable { mutableStateOf(false) }
+
+    val exportProfileLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+            val targetId = exportTargetProfileId
+            exportTargetProfileId = null
+            if (uri != null && targetId != null) {
+                isBackupBusy = true
+                scope.launch {
+                    try {
+                        backupArchiveRepository.exportSingleProfile(uri, targetId)
+                        Toast
+                            .makeText(
+                                context,
+                                R.string.profile_backup_exported,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        reportException(e)
+                        Toast
+                            .makeText(
+                                context,
+                                R.string.profile_backup_failed,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                    } finally {
+                        isBackupBusy = false
+                    }
+                }
+            }
+        }
+
+    val importProfileLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                isBackupBusy = true
+                scope.launch {
+                    try {
+                        val imported = backupArchiveRepository.importSingleProfile(uri)
+                        ProfileAvatarRevision.intValue += 1
+                        Toast
+                            .makeText(
+                                context,
+                                context.getString(R.string.profile_backup_imported, imported.name),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        reportException(e)
+                        Toast
+                            .makeText(
+                                context,
+                                R.string.profile_backup_failed,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                    } finally {
+                        isBackupBusy = false
+                    }
+                }
+            }
+        }
 
     val avatarPickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -213,16 +292,41 @@ fun ProfilesSettings(navController: NavController) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             item(key = "intro") {
-                Text(
-                    text = stringResource(R.string.profiles_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier =
                         Modifier
                             .widthIn(max = SettingsDimensions.HubContentMaxWidth)
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp, vertical = 4.dp),
-                )
+                ) {
+                    Text(
+                        text = stringResource(R.string.profiles_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            importProfileLauncher.launch(
+                                arrayOf("application/zip", "application/octet-stream"),
+                            )
+                        },
+                        enabled = !isBackupBusy,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.restore),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.profile_backup_import),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             items(snapshot.profiles, key = { it.id }) { profile ->
@@ -231,6 +335,7 @@ fun ProfilesSettings(navController: NavController) {
                     profile = profile,
                     isActive = isActive,
                     canDelete = canDelete,
+                    isBackupBusy = isBackupBusy,
                     onAvatarClick = { pickAvatarFor(profile) },
                     onSwitch = {
                         Toast
@@ -252,9 +357,19 @@ fun ProfilesSettings(navController: NavController) {
                         }
                     },
                     onRename = { renameTarget = profile },
+                    onExportBackup = {
+                        exportTargetProfileId = profile.id
+                        val safeId = AppProfiles.sanitizeProfileId(profile.id)
+                        exportProfileLauncher.launch("archivetune-profile-$safeId.zip")
+                    },
                     onAccentChange = { argb ->
                         scope.launch(Dispatchers.IO) {
                             AppProfiles.updateProfileAccent(context, profile.id, argb)
+                        }
+                    },
+                    onDiscoveryBiasChange = { bias ->
+                        scope.launch(Dispatchers.IO) {
+                            AppProfiles.updateProfileDiscoveryBias(context, profile.id, bias)
                         }
                     },
                     onDelete = { deleteTarget = profile },
@@ -386,17 +501,30 @@ private fun ProfileSettingsCard(
     profile: AppProfile,
     isActive: Boolean,
     canDelete: Boolean,
+    isBackupBusy: Boolean,
     onAvatarClick: () -> Unit,
     onSwitch: () -> Unit,
     onChangePicture: () -> Unit,
     onRemovePicture: () -> Unit,
     onRename: () -> Unit,
+    onExportBackup: () -> Unit,
     onAccentChange: (Long?) -> Unit,
+    onDiscoveryBiasChange: (Float) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val hasPicture = !profile.avatarPath.isNullOrBlank()
+    val persistedBias = if (profile.discoveryBias.isFinite()) profile.discoveryBias.coerceIn(0f, 1f) else 0.5f
+    var discoveryBias by remember(profile.id, persistedBias) { mutableFloatStateOf(persistedBias) }
+    val discoveryModeLabel =
+        stringResource(
+            when {
+                discoveryBias < 0.34f -> R.string.profile_discovery_favorites
+                discoveryBias > 0.66f -> R.string.profile_discovery_discover
+                else -> R.string.profile_discovery_balanced
+            },
+        )
 
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -561,6 +689,23 @@ private fun ProfileSettingsCard(
                 }
 
                 OutlinedButton(
+                    onClick = onExportBackup,
+                    enabled = !isBackupBusy,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.backup),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.profile_backup_export),
+                        maxLines = 1,
+                    )
+                }
+
+                OutlinedButton(
                     onClick = onDelete,
                     enabled = canDelete,
                     colors =
@@ -577,6 +722,56 @@ private fun ProfileSettingsCard(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.delete),
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.profile_discovery_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = discoveryModeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.primary,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                Slider(
+                    value = discoveryBias,
+                    onValueChange = { discoveryBias = it.coerceIn(0f, 1f) },
+                    onValueChangeFinished = { onDiscoveryBiasChange(discoveryBias) },
+                    valueRange = 0f..1f,
+                    steps = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.profile_discovery_favorites),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = stringResource(R.string.profile_discovery_discover),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }

@@ -67,8 +67,8 @@ android {
     applicationId = "moe.rukamori.archivetune.lite"
         minSdk = 26
         targetSdk = 37
-        versionCode = 144
-        versionName = "16.1.0"
+        versionCode = 145
+        versionName = "16.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

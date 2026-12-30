@@ -24,6 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -67,13 +68,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -119,6 +125,7 @@ import moe.rukamori.archivetune.constants.AodShakeToUnlockKey
 import moe.rukamori.archivetune.constants.AodShowAlbumKey
 import moe.rukamori.archivetune.constants.AodShowArtistKey
 import moe.rukamori.archivetune.constants.AodShowBatteryKey
+import moe.rukamori.archivetune.constants.AodShowCalendarKey
 import moe.rukamori.archivetune.constants.AodShowClockKey
 import moe.rukamori.archivetune.constants.AodShowControlsKey
 import moe.rukamori.archivetune.constants.AodShowExitButtonKey
@@ -143,6 +150,8 @@ import moe.rukamori.archivetune.db.entities.LyricsEntity
 import moe.rukamori.archivetune.lyrics.LyricsEntry
 import moe.rukamori.archivetune.lyrics.LyricsUtils
 import moe.rukamori.archivetune.models.MediaMetadata
+import moe.rukamori.archivetune.profiles.AppProfile
+import moe.rukamori.archivetune.ui.component.ProfileAvatar
 import moe.rukamori.archivetune.ui.theme.PlayerColorExtractor
 import moe.rukamori.archivetune.ui.utils.supportsArtworkGlowShadow
 import moe.rukamori.archivetune.ui.utils.toComposeShape
@@ -234,9 +243,13 @@ fun AodPlayerScreen(
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
     lyricsText: String? = null,
+    activeProfile: AppProfile? = null,
+    onProfileClick: (() -> Unit)? = null,
+    onProfileDoubleClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val (thumbnailShapeType) = rememberEnumPreference(AodThumbnailShapeKey, AodThumbnailShape.ROUNDED)
     val (thumbnailSize) = rememberPreference(AodThumbnailSizeKey, 260f)
     val (thumbnailShapeRotation) = rememberPreference(AodThumbnailShapeRotationKey, 0)
@@ -263,7 +276,8 @@ fun AodPlayerScreen(
     val (touchLockEnabled) = rememberPreference(AodTouchLockEnabledKey, false)
     val (unlockMethod) = rememberEnumPreference(AodUnlockMethodKey, AodUnlockMethod.SLIDE)
     val (showClock) = rememberPreference(AodShowClockKey, true)
-    val (clockStyle) = rememberEnumPreference(AodClockStyleKey, AodClockStyle.BOLD_DIGITAL)
+    val (clockStyle) = rememberEnumPreference(AodClockStyleKey, AodClockStyle.FLIP_CLOCK)
+    val (showCalendar) = rememberPreference(AodShowCalendarKey, true)
     val (showBattery) = rememberPreference(AodShowBatteryKey, true)
     val (pixelShiftEnabled) = rememberPreference(AodPixelShiftEnabledKey, true)
     val (autoDimming) = rememberPreference(AodAutoDimmingKey, true)
@@ -587,6 +601,7 @@ fun AodPlayerScreen(
                             showBattery = showBattery,
                             accentColor = accentColor,
                             compactLandscape = true,
+                            showCalendar = showCalendar,
                         )
                     }
                     Column(
@@ -680,6 +695,54 @@ fun AodPlayerScreen(
                         }
                     }
                 }
+                AnimatedVisibility(
+                    visible = !isLocked && !isAmbient && activeProfile != null,
+                    enter = fadeIn(tween(250)),
+                    exit = fadeOut(tween(200)),
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    activeProfile?.let { profile ->
+                        val profileDesc = stringResource(R.string.profile_button_desc, profile.name)
+                        val isClickable = onProfileClick != null || onProfileDoubleClick != null
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier =
+                                Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isClickable) {
+                                            Modifier.combinedClickable(
+                                                role = Role.Button,
+                                                onClick = {
+                                                    resetInteraction()
+                                                    onProfileClick?.invoke()
+                                                },
+                                                onDoubleClick = {
+                                                    resetInteraction()
+                                                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                                    onProfileDoubleClick?.invoke()
+                                                },
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    ).semantics { contentDescription = profileDesc },
+                        ) {
+                            ProfileAvatar(
+                                profile = profile,
+                                size = 30.dp,
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White,
+                                borderColor = Color.White.copy(alpha = 0.28f),
+                                borderWidth = 1.dp,
+                            )
+                        }
+                    }
+                }
             } else {
         Column(
             horizontalAlignment = textHorizontalAlignment,
@@ -696,6 +759,7 @@ fun AodPlayerScreen(
                 clockStyle = clockStyle,
                 showBattery = showBattery,
                 accentColor = accentColor,
+                showCalendar = showCalendar,
             )
 
             AnimatedVisibility(

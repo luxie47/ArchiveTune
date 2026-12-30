@@ -101,6 +101,7 @@ import moe.rukamori.archivetune.constants.AodShakeToUnlockKey
 import moe.rukamori.archivetune.constants.AodShowAlbumKey
 import moe.rukamori.archivetune.constants.AodShowArtistKey
 import moe.rukamori.archivetune.constants.AodShowBatteryKey
+import moe.rukamori.archivetune.constants.AodShowCalendarKey
 import moe.rukamori.archivetune.constants.AodShowClockKey
 import moe.rukamori.archivetune.constants.AodShowControlsKey
 import moe.rukamori.archivetune.constants.AodShowExitButtonKey
@@ -213,7 +214,8 @@ fun AodCustomizedScreen(navController: NavController) {
     val (touchLockEnabled, onTouchLockEnabledChange) = rememberPreference(AodTouchLockEnabledKey, defaultValue = false)
     val (showClock, onShowClockChange) = rememberPreference(AodShowClockKey, defaultValue = true)
     val (showLyricTicker, onShowLyricTickerChange) = rememberPreference(AodShowLyricTickerKey, defaultValue = true)
-    val (clockStyle, onClockStyleChange) = rememberEnumPreference(AodClockStyleKey, defaultValue = AodClockStyle.BOLD_DIGITAL)
+    val (clockStyle, onClockStyleChange) = rememberEnumPreference(AodClockStyleKey, defaultValue = AodClockStyle.FLIP_CLOCK)
+    val (showCalendar, onShowCalendarChange) = rememberPreference(AodShowCalendarKey, defaultValue = true)
     val (showBattery, onShowBatteryChange) = rememberPreference(AodShowBatteryKey, defaultValue = true)
     val (pixelShiftEnabled, onPixelShiftEnabledChange) = rememberPreference(AodPixelShiftEnabledKey, defaultValue = true)
     val (autoDimming, onAutoDimmingChange) = rememberPreference(AodAutoDimmingKey, defaultValue = true)
@@ -466,6 +468,15 @@ fun AodCustomizedScreen(navController: NavController) {
                             selectedValue = clockStyle,
                             valueText = { it.label() },
                             onValueSelected = onClockStyleChange,
+                        )
+                    }
+                    item {
+                        SwitchPreference(
+                            title = { Text(stringResource(R.string.aod_show_calendar)) },
+                            description = stringResource(R.string.aod_show_calendar_desc),
+                            icon = { Icon(painterResource(R.drawable.calendar_today), null) },
+                            checked = showCalendar,
+                            onCheckedChange = onShowCalendarChange,
                         )
                     }
                     item {
@@ -1467,6 +1478,12 @@ private fun AodClockStyle.label(): String =
         AodClockStyle.MINIMAL -> stringResource(R.string.aod_clock_minimal)
         AodClockStyle.ELEGANT_THIN -> stringResource(R.string.aod_clock_elegant_thin)
         AodClockStyle.PIXEL_STACKED -> stringResource(R.string.aod_clock_pixel_stacked)
+        AodClockStyle.FLIP_CLOCK -> stringResource(R.string.aod_clock_flip_clock)
+        AodClockStyle.BOLD_RADIAL_ANALOG -> stringResource(R.string.aod_clock_bold_radial_analog)
+        AodClockStyle.COOKIE_ANALOG_CALENDAR -> stringResource(R.string.aod_clock_cookie_analog_calendar)
+        AodClockStyle.MINIMAL_TICK_ROMAN -> stringResource(R.string.aod_clock_minimal_tick_roman)
+        AodClockStyle.HOMEPOD_AMBIENT_RING -> stringResource(R.string.aod_clock_homepod_ambient_ring)
+        AodClockStyle.DESK_CALENDAR_FLIP -> stringResource(R.string.aod_clock_desk_calendar_flip)
     }
 
 private fun AodContentPosition.toBoxAlignment(): Alignment =

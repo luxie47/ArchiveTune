@@ -85,6 +85,7 @@ import moe.rukamori.archivetune.ui.screens.settings.PlayerSettings
 import moe.rukamori.archivetune.ui.screens.settings.PrivacySettings
 import moe.rukamori.archivetune.ui.screens.settings.ProfilesSettings
 import moe.rukamori.archivetune.ui.screens.settings.SettingsScreen
+import moe.rukamori.archivetune.ui.screens.settings.StandbyClockScreen
 import moe.rukamori.archivetune.ui.screens.settings.StorageSettings
 import moe.rukamori.archivetune.ui.screens.settings.ThemeCreatorScreen
 import moe.rukamori.archivetune.ui.screens.settings.UpdateScreen
@@ -441,6 +442,9 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("settings/appearance/aod_customized") {
         AodCustomizedScreen(navController)
+    }
+    composable("settings/appearance/standby_clock") {
+        StandbyClockScreen(navController)
     }
     composable("settings/appearance/palette_picker") {
         PalettePickerScreen(navController)

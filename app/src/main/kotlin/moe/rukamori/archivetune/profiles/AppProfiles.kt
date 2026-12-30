@@ -58,6 +58,7 @@ data class AppProfile(
     val avatarPath: String? = null,
     val createdAt: Long = 0L,
     val accentColorArgb: Long? = null,
+    val discoveryBias: Float = 0.5f,
 )
 
 @Immutable
@@ -303,10 +304,12 @@ object AppProfiles {
         name: String,
         avatarUri: Uri? = null,
         accentColorArgb: Long? = null,
+        discoveryBias: Float = 0.5f,
     ): AppProfile {
         val ctx = appContext(context)
         val id = generateProfileId()
         val avatarPath = avatarUri?.let { copyAvatarFromUri(ctx, id, it) }
+        val normalizedBias = normalizeDiscoveryBias(discoveryBias)
         return synchronized(lock) {
             val prefs = prefs(ctx)
             val current = readSnapshotLocked(prefs)
@@ -318,8 +321,51 @@ object AppProfiles {
                     avatarPath = avatarPath,
                     createdAt = System.currentTimeMillis(),
                     accentColorArgb = accentColorArgb,
+                    discoveryBias = normalizedBias,
                 )
             val updatedProfiles = current.profiles + created
+            persistLocked(prefs, updatedProfiles, current.activeProfileId)
+            created
+        }
+    }
+
+    fun updateProfileDiscoveryBias(
+        context: Context,
+        profileId: String,
+        discoveryBias: Float,
+    ): List<AppProfile> {
+        val normalizedBias = normalizeDiscoveryBias(discoveryBias)
+        val ctx = appContext(context)
+        return synchronized(lock) {
+            val prefs = prefs(ctx)
+            val current = readSnapshotLocked(prefs)
+            val updated =
+                current.profiles.map { profile ->
+                    if (profile.id == profileId) profile.copy(discoveryBias = normalizedBias) else profile
+                }
+            if (updated == current.profiles) return@synchronized current.profiles
+            persistLocked(prefs, updated, current.activeProfileId)
+            updated
+        }
+    }
+
+    internal fun addImportedProfile(
+        context: Context,
+        profile: AppProfile,
+    ): AppProfile {
+        val ctx = appContext(context)
+        return synchronized(lock) {
+            val prefs = prefs(ctx)
+            val current = readSnapshotLocked(prefs)
+            val safeId = sanitizeProfileId(profile.id)
+            val safeName = profile.name.trim().ifEmpty { "Profile ${current.profiles.size + 1}" }
+            val created =
+                profile.copy(
+                    id = safeId,
+                    name = safeName,
+                    discoveryBias = normalizeDiscoveryBias(profile.discoveryBias),
+                )
+            val updatedProfiles = current.profiles.filterNot { it.id == safeId } + created
             persistLocked(prefs, updatedProfiles, current.activeProfileId)
             created
         }
@@ -591,6 +637,42 @@ object AppProfiles {
         }
     }
 
+    fun exportBlockedSongsJson(
+        context: Context,
+        profileId: String,
+    ): String {
+        val safeId = sanitizeProfileId(profileId)
+        val ctx = appContext(context)
+        return synchronized(lock) {
+            json.encodeToString(readBlockedSongsLocked(prefs(ctx), safeId))
+        }
+    }
+
+    fun importBlockedSongsJson(
+        context: Context,
+        profileId: String,
+        raw: String,
+    ): Boolean {
+        val safeId = sanitizeProfileId(profileId)
+        val parsed =
+            if (raw.isBlank()) {
+                emptyList()
+            } else {
+                runCatching { json.decodeFromString<List<BlockedSong>>(raw) }
+                    .getOrNull()
+                    ?: return false
+            }
+        val deduplicated =
+            parsed
+                .filter { it.id.isNotBlank() }
+                .distinctBy { it.id }
+        val ctx = appContext(context)
+        synchronized(lock) {
+            persistBlockedSongsLocked(prefs(ctx), safeId, deduplicated)
+        }
+        return true
+    }
+
     private fun blockedSongsPrefKey(safeProfileId: String): String = "$KEY_BLOCKED_SONGS_PREFIX$safeProfileId"
 
     private fun readBlockedSongsLocked(
@@ -633,6 +715,9 @@ object AppProfiles {
         }
     }
 
+    private fun normalizeDiscoveryBias(value: Float): Float =
+        if (!value.isFinite()) 0.5f else value.coerceIn(0f, 1f)
+
     private fun normalizeProfiles(raw: List<AppProfile>): List<AppProfile> {
         val seenIds = mutableSetOf<String>()
         val result = ArrayList<AppProfile>(raw.size)
@@ -647,6 +732,7 @@ object AppProfiles {
                 profile.copy(
                     id = safeId,
                     name = safeName,
+                    discoveryBias = normalizeDiscoveryBias(profile.discoveryBias),
                 ),
             )
         }
@@ -793,7 +879,7 @@ object AppProfiles {
         }
     }
 
-    private fun generateProfileId(): String = "p_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+    internal fun generateProfileId(): String = "p_${UUID.randomUUID().toString().replace("-", "").take(12)}"
 
     private fun appContext(context: Context): Context = context.applicationContext ?: context
 

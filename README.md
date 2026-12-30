@@ -92,20 +92,26 @@ This fork keeps all original **ArchiveTune** credits and GPL-3.0 notices intact 
 - **Local Multi-Profiles (No YouTube Login Needed)**
   - Separate database, listening history, likes, playlists, queue, Speed Dial, EQ preset, and skip counts per profile (shared downloads & custom EQ presets).
   - Navbar profile button: **tap or hold** for the slide-up switcher (create, switch, sleep timer, manage); **double-tap** to cycle to the next profile.
-  - Settings → **Profiles**: create, rename, delete (last profile guarded), profile pictures, and **per-profile accent color** swatches with live dynamic tinting.
+  - Settings → **Profiles**: create, rename, delete (last profile guarded), profile pictures, **per-profile accent color** swatches with live dynamic tinting, **Favorites ↔ Discovery** slider, and **single-profile backup & restore** archives.
   - Multi-profile backup and restore archive support.
+  - Compact landscape player profile switcher button (tap to open switcher, double-tap to cycle).
 - **Per-Profile "Not Interested" Collection**
   - Mark any song as **Not interested** from its menu (skips immediately if currently playing).
   - Automatically hides marked songs from Home/recommendations and auto-skips them in Autoplay/radio (still playable if tapped directly in Library/Search).
   - Dedicated **Library → Not interested** screen with **Songs** and **Blocked artists** tabs.
 - **Smarter Logged-Out Recommendations & Resilient Autoplay**
   - Blends 7-day, 30-day, and all-time local plays with a soft `<10s` skip penalty while allowing favorite artists and songs to repeat freely.
+  - Per-profile **Favorites ↔ Discovery** slider, time-of-day seed weighting, liked-song and completion-rate boosts, and a bounded 2nd-hop radio lookup when initial results are sparse.
   - Resilient autoplay fallback chain with retry backoff, local-song continuation, and explicit **Play recommended after** / **Stop after this song** menu actions.
-- **Bluetooth Output Pill & Favorite Devices**
-  - Compact live output device pill at the top of the Player and a slide-up device sheet with active output, pinned favorite devices, connected/paired Bluetooth list (Android 12+ permission prompt), and 1-tap system output switcher.
+- **Player Volume Rail & Top-End Output Pill**
+  - Slim vertical right-side volume slider rail with tap mute/unmute (restores previous volume) inside the expanded player in both portrait and landscape.
+  - Compact live output device pill anchored at the **Top-End** of the Player and a slide-up device sheet with active output, pinned favorite devices, connected/paired Bluetooth list (Android 12+ permission prompt), and 1-tap system output switcher.
   - Foreground banner popup when a pinned favorite device connects (**Switch** / **Dismiss**).
-- **Landscape StandBy / AOD Layout**
-  - Automatic split OLED StandBy layout when rotated to landscape (large clock + date + battery on the left, album art + title + artist + synced lyric line + progress + controls on the right), toggleable in AOD settings.
+- **HomePod & StandBy Clock Gallery (6 New Clocks)**
+  - Automatic split OLED StandBy layout when rotated to landscape (clock + date + battery on the left, album art + title + artist + synced lyric line + progress + controls on the right), toggleable in AOD settings.
+  - Dedicated **Settings → Appearance → StandBy clock** gallery (placed right below **App Icon**) with pure OLED live previews for 6 new clocks — **Flip clock**, **Bold radial analog**, **Cookie analog**, **Minimal Roman**, **Ambient ring**, and **Desk calendar flip** — plus a **Show mini calendar** toggle and the 4 legacy AOD clocks.
+- **About Lite Section & Upstream Sync Note**
+  - Adds a dedicated **ArchiveTune Lite** section inside **About** (keeping all original rukamori credits, team, contributors, and GPL-3.0 notices intact) with fork notes, upstream sync intent, direct **GitHub Issues** reporting link, featured projects, optional Buy Me A Chai support card, and connect links.
 - **Lite Release Performance Defaults**
   - Signed arm64 Release build (`ArchiveTune-Lite.apk`), heavy blur/backdrop off by default, Coil tuned (`allowRgb565`, `crossfade` off, `14%` RAM cache, `128 MB` disk cache, smart trimmer on), compressed native libs (`useLegacyPackaging = true`), debug logging off in release, and cached profile reads.
   - Donate / Support ArchiveTune prompts removed.

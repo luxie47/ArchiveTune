@@ -480,11 +480,15 @@ class HomeViewModel
             val excludedSongIds = remoteQuickPicks.value?.items.orEmpty().mapTo(mutableSetOf(), YTItem::id)
             val skippedSongCounts = homeRepository.loadSkippedSongCounts()
             val blockedSongIds = AppProfiles.getBlockedSongIds(context)
+            val signals = homeRepository.loadRecommendationSignals()
+            val discoveryBias = homeRepository.loadDiscoveryBias()
             val songs =
                 loadPersonalizedQuickPicksUseCase(
                     excludedSongIds = excludedSongIds,
                     skippedSongCounts = skippedSongCounts,
                     blockedSongIds = blockedSongIds,
+                    signals = signals,
+                    discoveryBias = discoveryBias,
                 ).getOrElse { throwable ->
                     if (throwable is CancellationException) throw throwable
                     reportException(throwable)

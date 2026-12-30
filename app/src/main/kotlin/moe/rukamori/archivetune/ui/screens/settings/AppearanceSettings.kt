@@ -662,6 +662,15 @@ fun AppearanceSettings(navController: NavController) {
                 }
 
                 item {
+                    PreferenceEntry(
+                        title = { Text(stringResource(R.string.standby_clock_title)) },
+                        description = stringResource(R.string.standby_clock_desc),
+                        icon = { Icon(painterResource(R.drawable.timer), null) },
+                        onClick = { navController.navigate("settings/appearance/standby_clock") },
+                    )
+                }
+
+                item {
                     EnumListPreference(
                         title = { Text(stringResource(R.string.dark_theme)) },
                         icon = { Icon(painterResource(R.drawable.dark_mode), null) },

@@ -236,6 +236,7 @@ fun V11PlayerContent(
     onMenuClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     outputDeviceButton: (@Composable () -> Unit)? = null,
+    profileAvatarButton: (@Composable () -> Unit)? = null,
     landscape: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -288,6 +289,7 @@ fun V11PlayerContent(
             onCollapseClick = onCollapseClick,
             onMenuClick = onMenuClick,
             outputDeviceButton = outputDeviceButton,
+            profileAvatarButton = if (landscape) profileAvatarButton else null,
         )
     }
     val details: @Composable (compact: Boolean, wide: Boolean) -> Unit = { compact, wide ->
@@ -427,6 +429,7 @@ private fun V11Header(
     onCollapseClick: () -> Unit,
     onMenuClick: () -> Unit,
     outputDeviceButton: (@Composable () -> Unit)? = null,
+    profileAvatarButton: (@Composable () -> Unit)? = null,
 ) {
     val iconColors = IconButtonDefaults.iconButtonColors(contentColor = palette.onField)
     Row(
@@ -438,6 +441,10 @@ private fun V11Header(
                 painter = painterResource(R.drawable.expand_more),
                 contentDescription = stringResource(R.string.player_collapse),
             )
+        }
+        if (profileAvatarButton != null) {
+            Spacer(Modifier.width(4.dp))
+            profileAvatarButton()
         }
         Column(
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -462,6 +469,7 @@ private fun V11Header(
         }
         if (outputDeviceButton != null) {
             outputDeviceButton()
+            Spacer(Modifier.width(4.dp))
         }
         IconButton(onClick = onMenuClick, shapes = IconButtonDefaults.shapes(), colors = iconColors) {
             Icon(

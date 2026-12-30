@@ -37,6 +37,12 @@ import java.time.ZoneOffset
 import java.util.Locale
 import javax.inject.Inject
 
+data class RecommendationSignals(
+    val likedSongIds: Set<String> = emptySet(),
+    val completedSongCounts: Map<String, Int> = emptyMap(),
+    val timeBucketSongIds: Set<String> = emptySet(),
+)
+
 class HomeRepository
     @Inject
     constructor(
@@ -70,7 +76,49 @@ class HomeRepository
             return AppProfiles.decodeSkipCounts(raw)
         }
 
-        suspend fun loadQuickPickSeeds(limit: Int): List<QuickPickSeed> {
+        suspend fun loadRecommendationSignals(): RecommendationSignals {
+            val likedSongIds = database.likedSongIds().toSet()
+            val nowDateTime = LocalDateTime.now()
+            val fromTimeStamp =
+                nowDateTime
+                    .minusDays(SIGNAL_LOOKBACK_DAYS)
+                    .toInstant(ZoneOffset.UTC)
+                    .toEpochMilli()
+            val recentEvents =
+                database.recentEventsWithDuration(
+                    fromTimeStamp = fromTimeStamp,
+                    limit = SIGNAL_EVENT_LIMIT,
+                )
+            val completedSongCounts = HashMap<String, Int>()
+            val currentBucket = timeBucketFor(nowDateTime.hour)
+            val timeBucketSongIds = HashSet<String>()
+            for (row in recentEvents) {
+                if (row.duration > 0) {
+                    val durationMs = row.duration.toLong() * 1000L
+                    if (row.playTime >= (durationMs * COMPLETION_THRESHOLD_PERCENT) / 100L) {
+                        completedSongCounts[row.songId] = (completedSongCounts[row.songId] ?: 0) + 1
+                    }
+                }
+                if (timeBucketFor(row.timestamp.hour) == currentBucket) {
+                    timeBucketSongIds.add(row.songId)
+                }
+            }
+            return RecommendationSignals(
+                likedSongIds = likedSongIds,
+                completedSongCounts = completedSongCounts,
+                timeBucketSongIds = timeBucketSongIds,
+            )
+        }
+
+        fun loadDiscoveryBias(): Float {
+            val bias = AppProfiles.getActiveProfile(context).discoveryBias
+            return if (bias.isNaN()) DEFAULT_DISCOVERY_BIAS else bias.coerceIn(0f, 1f)
+        }
+
+        suspend fun loadQuickPickSeeds(
+            limit: Int,
+            timeBucketSongIds: Set<String> = emptySet(),
+        ): List<QuickPickSeed> {
             if (limit <= 0) return emptyList()
 
             val now = LocalDateTime.now().toInstant(ZoneOffset.UTC).toEpochMilli()
@@ -119,7 +167,15 @@ class HomeRepository
                 }
             }
 
-            appendUpTo(recent7d, recentTarget)
+            if (timeBucketSongIds.isNotEmpty()) {
+                val timeBucketCandidates =
+                    (recent7d + mid30d + allTime)
+                        .filter { song -> song.id in timeBucketSongIds }
+                appendUpTo(timeBucketCandidates, (limit / 4).coerceAtLeast(1))
+            }
+            val adjustedRecentTarget =
+                if (blended.isNotEmpty()) (recentTarget - blended.size).coerceAtLeast(1) else recentTarget
+            appendUpTo(recent7d, adjustedRecentTarget)
             appendUpTo(mid30d, midTarget)
             appendUpTo(allTime, allTimeTarget)
             appendUpTo(recent7d, limit)
@@ -161,7 +217,21 @@ class HomeRepository
             val radioSongs =
                 (relatedSongs + nextPage?.items.orEmpty())
                     .validRecommendationsFor(seed.id)
-            if (radioSongs.isNotEmpty()) return Result.success(radioSongs)
+            if (radioSongs.isNotEmpty()) {
+                if (radioSongs.size < SECOND_HOP_THRESHOLD) {
+                    val secondHopSongs =
+                        YouTube
+                            .next(WatchEndpoint(videoId = radioSongs.first().id))
+                            .getOrNullPreservingCancellation()
+                            ?.items
+                            .orEmpty()
+                            .validRecommendationsFor(seed.id)
+                    if (secondHopSongs.isNotEmpty()) {
+                        return Result.success((radioSongs + secondHopSongs).distinctBy(SongItem::id))
+                    }
+                }
+                return Result.success(radioSongs)
+            }
 
             if (seed.searchQuery.isNotBlank()) {
                 val searchedSongs =
@@ -293,10 +363,25 @@ class HomeRepository
             return getOrNull()
         }
 
+        private fun timeBucketFor(hour: Int): Int =
+            when (hour) {
+                in 5..11 -> TIME_BUCKET_MORNING
+                in 12..17 -> TIME_BUCKET_AFTERNOON
+                else -> TIME_BUCKET_EVENING_NIGHT
+            }
+
         private companion object {
             const val YOUTUBE_VIDEO_ID_LENGTH = 11
             const val REMOTE_HISTORY_LOOKUP_MULTIPLIER = 6
             const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
             const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
+            const val SIGNAL_LOOKBACK_DAYS = 60L
+            const val SIGNAL_EVENT_LIMIT = 600
+            const val COMPLETION_THRESHOLD_PERCENT = 80L
+            const val DEFAULT_DISCOVERY_BIAS = 0.5f
+            const val SECOND_HOP_THRESHOLD = 8
+            const val TIME_BUCKET_MORNING = 0
+            const val TIME_BUCKET_AFTERNOON = 1
+            const val TIME_BUCKET_EVENING_NIGHT = 2
         }
     }
